@@ -1,0 +1,50 @@
+# --- secrets -------------------------------------------------------------
+.env
+*.env
+!.env.example
+
+# --- Python --------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# --- databases (local dev/test artifacts) ---------------------------------
+*.db
+*.sqlite
+*.sqlite3
+
+# Chroma persistence dir (only used when CHROMA_DIR is set)
+chroma/
+.chroma/
+
+# --- generated eval reports ----------------------------------------------
+backend/evals/reports/*
+!backend/evals/reports/.gitkeep
+
+# --- Node / frontend -----------------------------------------------------
+node_modules/
+dist/
+*.local
+.vite/
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# --- editors / OS --------------------------------------------------------
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# --- Docker ---------------------------------------------------------------
+# named volumes are managed by compose; nothing local to ignore

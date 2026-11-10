@@ -1,0 +1,49 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: safequery
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-safequery}
+      POSTGRES_DB: safequery
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U safequery"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://safequery:${POSTGRES_PASSWORD:-safequery}@postgres:5432/safequery
+      TARGET_DATABASE_URL: postgresql+asyncpg://safequery_ro:safequery_ro@postgres:5432/safequery
+      AUTO_CREATE_TABLES: "false"   # schema is managed by Alembic (run on container start)
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-1}   # >1 is safe: approvals use Postgres advisory locks
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  frontend:
+    build: ./frontend
+    environment:
+      VITE_API_URL: http://localhost:8000
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "5173:5173"
+
+volumes:
+  pgdata:
