@@ -3,6 +3,9 @@
 1. Real Groq run of the eval harness to get actual accuracy numbers (only the oracle/no-LLM run has been done).
 2. Frontend unit tests / Playwright tests committed to the repo (the browser pass below was manual, via a scripted desktop browser).
 3. Polish: shadcn/ui pass; optional shared (Redis/gateway) rate limiter for a hard cluster-wide cap.
+4. Optional: revoke JWTs on password change (token version / denylist).
+
+See **[PRODUCTION_CHECKLIST.md](PRODUCTION_CHECKLIST.md)** for deploy-time steps and what is already hardened in-repo.
 
 ## Hardening delivered
 
@@ -10,12 +13,14 @@
 - Self-service password change: `POST /auth/change-password`, Account page, audited success/failure. Existing JWTs stay valid until expiry.
 - Multi-worker approvals: per-thread Postgres advisory lock (`ThreadLock`) with an in-process SQLite/dev fallback; checkpointer `setup()` and startup seed are serialized across workers. `WEB_CONCURRENCY` controls uvicorn workers.
 - Target-database config UI (Admin → Database): test connection, read-only verification, save & apply with revision-based per-worker reload (no restart), reset to environment. Saved URL (incl. the read-only password) is stored plaintext in the app DB — documented trade-off; `TARGET_DATABASE_URL` remains the alternative.
+- **Production packaging:** multi-stage frontend image (nginx + static build), `Dockerfile.dev` for local Vite, `docker-compose.prod.yml`, same-origin API client, startup refusal on weak `JWT_SECRET`, `/health` checks app DB.
 
 ## Docs
 
 - `docs/architecture.md`: component, sequence and graph diagrams; RBAC, validator, HITL, rate limiting, advisory locks, multi-worker startup, target-DB config reload and the security model.
 - `docs/demo-script.md`: timed demo script, oracle-mode question bank, expected results, and an Admin → Database beat.
 - `README.md`: quick start, demo, safety model, target-database UI, configuration, tests/evals, layout and deployment notes.
+- `PRODUCTION_CHECKLIST.md`: critical / high / medium items and prod Compose usage.
 
 ## Verified
 

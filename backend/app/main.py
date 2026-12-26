@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from app.api import admin, auth, history, query
 from app.core.config import get_settings
@@ -16,12 +17,21 @@ from app.services.agent_service import close_agent_service, get_agent_service
 log = logging.getLogger("safequery")
 
 
+def _assert_production_secrets(s) -> None:
+    """Refuse to start with a weak JWT secret. Dev convenience is not worth a compromised API."""
+    secret = (s.jwt_secret or "").strip()
+    if secret == "dev-secret-change-me" or len(secret) < 32:
+        raise RuntimeError(
+            "JWT_SECRET is missing, is the default, or is shorter than 32 characters. "
+            "Set a strong random secret before starting (see .env.example / PRODUCTION_CHECKLIST.md)."
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     s = get_settings()
     logging.basicConfig(level=s.log_level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    if s.jwt_secret == "dev-secret-change-me" or len(s.jwt_secret) < 32:
-        log.warning("JWT_SECRET is the default or shorter than 32 chars. Set a strong secret before deploying.")
+    _assert_production_secrets(s)
     if s.auto_create_tables:  # dev/test only; production uses `alembic upgrade head`
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
@@ -69,4 +79,14 @@ app.include_router(admin.router)
 
 @app.get("/health")
 async def health():
-    return {"status": "ok"}
+    """Liveness + basic DB readiness. Returns 503 if the app DB is unreachable."""
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+        return {"status": "ok", "database": "ok"}
+    except Exception as e:
+        log.warning("health check failed: %s", e)
+        return JSONResponse(
+            {"status": "degraded", "database": "error"},
+            status_code=503,
+        )
