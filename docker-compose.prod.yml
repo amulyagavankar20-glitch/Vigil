@@ -1,0 +1,61 @@
+# Production-oriented Compose stack.
+# - Frontend: static build + nginx (port 8080)
+# - Backend: Alembic + uvicorn (internal; reached via nginx proxy)
+# - Postgres: not published to the host by default
+#
+# Usage:
+#   cp .env.example .env   # set JWT_SECRET, SEED_DEMO_USERS=false, CORS_ORIGINS, GROQ_API_KEY
+#   docker compose -f docker-compose.prod.yml up --build -d
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: safequery
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-safequery}
+      POSTGRES_DB: safequery
+    volumes:
+      - pgdata_prod:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U safequery"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # No host port mapping — keep DB private.
+
+  backend:
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://safequery:${POSTGRES_PASSWORD:-safequery}@postgres:5432/safequery
+      TARGET_DATABASE_URL: postgresql+asyncpg://safequery_ro:safequery_ro@postgres:5432/safequery
+      AUTO_CREATE_TABLES: "false"
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+      # Same-origin UI; CORS still needed if you ever call the API from another origin.
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      SEED_DEMO_USERS: ${SEED_DEMO_USERS:-false}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    # API not published; use the frontend proxy or add ports if needed.
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ""
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+
+volumes:
+  pgdata_prod:
