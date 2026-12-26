@@ -9,6 +9,7 @@ retrieval only) · sqlglot · Groq-hosted `gpt-oss` (or an offline oracle for de
 
 - **Architecture:** [`docs/architecture.md`](docs/architecture.md)
 - **Demo video script:** [`docs/demo-script.md`](docs/demo-script.md)
+- **Production checklist:** [`PRODUCTION_CHECKLIST.md`](PRODUCTION_CHECKLIST.md)
 - **Remaining work:** [`REMAINING.md`](REMAINING.md)
 
 ---
@@ -43,7 +44,7 @@ retrieval only) · sqlglot · Groq-hosted `gpt-oss` (or an offline oracle for de
 
 ```bash
 cp .env.example .env
-# set a strong JWT_SECRET, then either:
+# set a strong JWT_SECRET (>=32 chars; required — process refuses to start otherwise), then either:
 #   GROQ_API_KEY=...            (real model), or
 #   LLM_PROVIDER=oracle         (no key; answers the sample questions only)
 docker compose up --build -d
@@ -62,8 +63,8 @@ Seeded accounts:
 | Analyst | `analyst@safequery.dev` | `analyst123` |
 | Viewer | `viewer@safequery.dev` | `viewer123` |
 
-Demo users exist only when `SEED_DEMO_USERS=true`. Change the admin password and `JWT_SECRET` before
-deploying anywhere.
+Demo users exist only when `SEED_DEMO_USERS=true` (default in `.env.example` is `false`). Change the
+admin password and use a unique `JWT_SECRET` before deploying anywhere.
 
 Sample `analytics` data and the `safequery_ro` role are created by `db/init/*.sql` on the **first**
 Postgres start. If you already have a `pgdata` volume, run `docker compose down -v` once to
@@ -73,6 +74,17 @@ re-initialise (this deletes app data, history and checkpoints too).
 > serialized with a Postgres advisory lock, so a paused thread cannot be resumed twice. Rate limits
 > are in-process, so each worker enforces its own budget.
 > See [`docs/architecture.md#6-concurrency-startup-and-multi-worker-safety`](docs/architecture.md#6-concurrency-startup-and-multi-worker-safety).
+
+### Production-style Compose
+
+```bash
+cp .env.example .env
+# JWT_SECRET, SEED_DEMO_USERS=false, CORS_ORIGINS=https://your.domain, GROQ_API_KEY=...
+docker compose -f docker-compose.prod.yml up --build -d
+```
+
+- UI on port **8080** (nginx static build; API proxied same-origin).
+- Full checklist: [`PRODUCTION_CHECKLIST.md`](PRODUCTION_CHECKLIST.md).
 
 ---
 
@@ -199,7 +211,7 @@ Settings come from `.env` (read from the process working directory) or environme
 | `TARGET_DATABASE_URL` | `safequery_ro` localhost | Target DB default; a saved Admin → Database config wins. |
 | `TARGET_SCHEMAS` | `analytics` | Comma-separated schemas to introspect. |
 | `DEFAULT_SCHEMA` | `analytics` | Schema used for unqualified table names. |
-| `JWT_SECRET` | dev value | Signing secret; use ≥32 random chars. |
+| `JWT_SECRET` | (must set) | Signing secret; **≥32 random chars required** or the process exits. |
 | `ACCESS_TOKEN_MINUTES` / `REFRESH_TOKEN_DAYS` | 30 / 7 | Token lifetimes. |
 | `GROQ_API_KEY` | empty | Required when `LLM_PROVIDER=groq`. |
 | `LLM_PROVIDER` | `groq` | `groq` or `oracle` (offline demo). |
@@ -303,22 +315,26 @@ frontend/src/components/  chat, approval card, results, chart, schema browser, a
 frontend/src/lib/api.ts   the single HTTP/SSE client and shared types
 db/init/                  first-start SQL: analytics data + read-only role
 docs/                     architecture and demo script
+PRODUCTION_CHECKLIST.md   deploy checklist
+docker-compose.prod.yml   nginx static frontend + internal API
 ```
 
 ---
 
 ## Before deploying
 
+Follow [`PRODUCTION_CHECKLIST.md`](PRODUCTION_CHECKLIST.md). Highlights:
+
 - Rate limits are **per worker**. With `WEB_CONCURRENCY > 1`, either accept N× the configured
   budget or front the API with a shared limiter.
 - Approvals are safe across workers via a Postgres advisory lock. SQLite/dev keeps the in-process
   fallback, so a multi-worker SQLite deployment is still unsupported.
-- Set a strong `JWT_SECRET`, change seeded passwords (the Account page does this per user), and turn
-  off `SEED_DEMO_USERS`.
+- `JWT_SECRET` must be ≥32 characters or the backend **refuses to start**. Turn off `SEED_DEMO_USERS`
+  and change the admin password (Account page).
 - Password changes keep existing JWTs valid until they expire; there is no token revocation list.
-- A saved target connection is stored in plaintext in the app DB. It is always a read-only role, but
-  protect the app DB accordingly (or keep the credential in `TARGET_DATABASE_URL`).
-- The Compose frontend serves the Vite dev server; for production, build with `npm run build` and
-  serve `frontend/dist` behind a static host or reverse proxy.
+- A saved target connection is stored in plaintext in the app DB. Prefer `TARGET_DATABASE_URL` in
+  the environment / secrets manager.
+- Use `docker compose -f docker-compose.prod.yml` (nginx + static build) or your own reverse proxy.
+  Do not run the Vite dev server in production.
 - Browser end-to-end tests and a real-Groq eval run are still outstanding — see
   [`REMAINING.md`](REMAINING.md).
