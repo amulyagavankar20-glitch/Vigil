@@ -1,4 +1,5 @@
-const BASE = import.meta.env.VITE_API_URL ?? "http://localhost:8000";
+/** API base URL. Empty string = same origin (production nginx proxy). */
+const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8000";
 
 // ---------------------------------------------------------------- errors & tokens
 export class ApiError extends Error {
