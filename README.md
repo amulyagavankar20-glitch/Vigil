@@ -33,66 +33,55 @@ instance. In a deployed setup, a user's target database can be an external Postg
 the backend can reach over the network.
 
 ```mermaid
-flowchart LR
-    subgraph Client[User browser]
-        UI[React and TypeScript UI<br/>Ask, approval, results, admin]
-        SSE[Fetch based SSE client]
-    end
-
-    subgraph Edge[Deployment edge]
-        NGINX[nginx static frontend<br/>same origin API proxy]
-        TLS[TLS terminator<br/>load balancer or reverse proxy]
-    end
+flowchart TB
+    USER([User browser<br/>React + TypeScript])
+    NGINX[nginx<br/>static UI and /api proxy]
 
     subgraph API[FastAPI backend]
-        AUTH[Authentication and JWT]
-        RBAC[Current user and table grants]
-        ROUTES[API routes<br/>query, stream, resume, admin]
-        CFG[Per account target config<br/>encrypted URL and revision]
-        SERVICE[AgentService for effective target]
-        GRAPH[LangGraph query workflow]
-        RETRIEVE[Schema introspection and retrieval]
-        VALIDATE[sqlglot validator and risk score]
-        GATE[Approval interrupt]
-        EXEC[SafeExecutor]
-        LOCK[Per thread lock<br/>PostgreSQL advisory lock]
+        direction TB
+        AUTH[JWT auth, RBAC, rate limits]
+        ROUTES[Query, history and admin APIs<br/>SSE streaming]
+        AUTH --> ROUTES
     end
 
-    subgraph AppDB[Application PostgreSQL]
-        USERS[(Users, roles, grants)]
-        HISTORY[(History and audit logs)]
-        CHECKPOINT[(LangGraph checkpoints)]
+    subgraph GRAPH[LangGraph workflow]
+        direction TB
+        RETRIEVE[1. Retrieve schema<br/>only granted tables]
+        GENERATE[2. Generate SQL]
+        VALIDATE{3. Validate SQL<br/>sqlglot}
+        APPROVE{4. Human approval}
+        EXECUTE[5. Read-only execution<br/>timeout and row cap]
+        PRESENT[6. Sanity checks, chart, insight]
+        REPAIR[Bounded repair]
+
+        RETRIEVE --> GENERATE --> VALIDATE
+        VALIDATE -->|valid| APPROVE
+        APPROVE -->|approve| EXECUTE
+        APPROVE -->|edit| VALIDATE
+        EXECUTE --> PRESENT
+        VALIDATE -->|invalid| REPAIR
+        EXECUTE -->|database error| REPAIR
+        REPAIR --> VALIDATE
     end
 
-    subgraph Targets[Target PostgreSQL database]
-        DATA[(Customer data schemas)]
-        RO[Dedicated read only login]
-    end
+    LLM[[Groq gpt-oss<br/>or offline oracle]]
+    CHROMA[(Chroma<br/>schema index)]
+    APPDB[(App PostgreSQL<br/>users, grants, history,<br/>audit, checkpoints)]
+    TARGET[(Target PostgreSQL<br/>read-only role)]
 
-    LLM[Groq model or local oracle]
-    CHROMA[In process Chroma schema index]
-
-    UI --> TLS --> NGINX
-    NGINX --> ROUTES
-    NGINX --> AUTH
-    SSE --> TLS
-    AUTH --> USERS
-    ROUTES --> RBAC
-    ROUTES --> HISTORY
-    RBAC --> SERVICE
-    SERVICE --> CFG
-    CFG --> USERS
-    SERVICE --> GRAPH
-    SERVICE --> LOCK
-    GRAPH --> RETRIEVE --> CHROMA
-    RETRIEVE -->|allowed table and column context| LLM
-    GRAPH --> VALIDATE --> GATE
-    GATE -->|checkpoint and wait| CHECKPOINT
-    GATE -->|approved server held SQL| EXEC
-    EXEC --> RO --> DATA
-    GRAPH -->|state and pending approval| CHECKPOINT
-    GRAPH -->|optional bounded result sample for insight| LLM
+    USER -->|HTTPS| NGINX --> AUTH
+    ROUTES --> RETRIEVE
+    ROUTES --> APPDB
+    APPROVE -.->|checkpoint| APPDB
+    RETRIEVE --> CHROMA
+    GENERATE --> LLM
+    REPAIR --> LLM
+    PRESENT -.->|optional sample rows| LLM
+    EXECUTE --> TARGET
 ```
+
+TLS is terminated by a load balancer or reverse proxy in front of nginx. Rejecting a query ends the run without executing it. User-edited SQL is revalidated and never sent to repair.
+
 
 ### Request lifecycle
 
@@ -173,6 +162,8 @@ flowchart TD
 - Rejects write, DDL, transaction, session-control, file, attachment, and locking constructs.
 - Rejects selected server, large-object, network, sleep, and session-inspection functions.
 - Rejects table-valued functions and cross-database references.
+- Rejects functions that read tables or run SQL from a string argument (such as `table_to_xml` and
+  `ts_stat`), and any function sqlglot does not recognize unless it is on an explicit allow-list.
 - Checks every referenced table against `(schema, table)` grants, including CTE-aware table checks.
 - Adds the configured default schema to unqualified table names.
 - Replaces a missing, non-literal, or over-cap `LIMIT` with `MAX_ROWS + 1` so truncation can be
@@ -219,6 +210,9 @@ read-only username/password, schema list, and TLS preference. The flow is:
 Changing `JWT_SECRET` also changes the derived encryption key. Keep the secret stable across
 restarts and deploys. After a rotation, users whose saved URLs can no longer be decrypted need to
 enter their database credentials again.
+
+An admin who saves a connection can query the schemas configured for it. Other roles see only the
+tables an admin has granted to their role.
 
 Only PostgreSQL is supported as a target. `localhost` means the backend container or host itself;
 it does not refer to the user's browser machine. For a database running on the Docker host,

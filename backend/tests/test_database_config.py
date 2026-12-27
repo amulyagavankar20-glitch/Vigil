@@ -62,7 +62,7 @@ def test_url_round_trip_keeps_the_password_private_in_describe():
     assert password_of(url) == "s3cret"
     info = describe(url)
     assert info == {"host": "db.example", "port": 6543, "database": "analytics",
-                    "username": "reader", "has_password": True}
+                    "username": "reader", "has_password": True, "ssl_mode": "prefer"}
 
 
 def test_build_url_rejects_missing_fields_and_bad_port():
@@ -251,3 +251,19 @@ async def test_agent_service_rebuilds_when_the_revision_changes(monkeypatch):
     assert created == ["r1", "r2"]
     assert second is not first
     await mod.close_agent_service()
+
+
+async def test_admin_can_query_the_schemas_of_their_own_database(env):
+    from app.db.models import User, UserTargetDatabaseConfig
+    from app.db.session import SessionLocal
+    from sqlalchemy import select
+
+    async with SessionLocal() as s:
+        for email in ("admin@vigil.dev", "analyst@vigil.dev"):
+            user = await s.scalar(select(User).where(User.email == email))
+            s.add(UserTargetDatabaseConfig(user_id=user.id, encrypted_url="x", schemas="public", revision="r"))
+        await s.commit()
+
+    for headers, expected in ((env.admin, True), (env.analyst, False)):
+        me = (await env.c.get("/auth/me", headers=headers)).json()
+        assert ("public" in me["allowed_schemas"]) is expected

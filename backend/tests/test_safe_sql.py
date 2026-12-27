@@ -68,3 +68,28 @@ def test_rejected(sql):
 def test_subquery_cannot_smuggle_forbidden_table():
     with pytest.raises(SQLValidationError):
         v("SELECT * FROM customers WHERE id IN (SELECT id FROM products)")
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT table_to_xml('analytics.customers', true, false, '')",
+    "SELECT schema_to_xml('analytics', true, false, '')",
+    "SELECT database_to_xml(true, false, '')",
+    "SELECT * FROM ts_stat('SELECT to_tsvector(email) FROM analytics.customers')",
+    "SELECT some_custom_function(1)",
+    "WITH pg_roles AS (SELECT * FROM pg_roles) SELECT * FROM pg_roles",
+    "SELECT * FROM (WITH customers AS (SELECT 1) SELECT * FROM customers) a, customers b",
+    'WITH "Customers" AS (SELECT 1) SELECT * FROM customers',
+])
+def test_blocks_permission_bypasses(sql):
+    with pytest.raises(SQLValidationError):
+        validate_sql(sql, [("analytics", "orders")])
+
+
+@pytest.mark.parametrize("sql", [
+    "WITH a AS (SELECT id FROM orders), b AS (SELECT id FROM a) SELECT * FROM b",
+    "WITH a AS (SELECT id FROM orders) SELECT * FROM (SELECT * FROM a) s",
+    "WITH RECURSIVE t AS (SELECT 1 AS n UNION ALL SELECT n + 1 FROM t WHERE n < 3) SELECT * FROM t",
+    "SELECT to_char(now(), 'YYYY'), date_part('year', now())",
+])
+def test_allows_cte_scoping_and_common_functions(sql):
+    validate_sql(sql, [("analytics", "orders")])

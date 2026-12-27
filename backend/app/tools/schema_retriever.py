@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import uuid
 from dataclasses import dataclass, field
 
 import chromadb
@@ -111,14 +112,21 @@ class SchemaIndex:
         self._ef = embedding_function
         self._tables: dict[tuple[str, str], TableInfo] = {}
         self._collection = None
+        # Chroma clients in one process share storage, so every index needs its own collection.
+        self._name = f"{COLLECTION}-{uuid.uuid4().hex}"
+
+    def close(self) -> None:
+        if self._collection is not None:
+            self._client.delete_collection(self._name)
+            self._collection = None
 
     def build(self, tables: list[TableInfo]) -> None:
         try:
-            self._client.delete_collection(COLLECTION)
+            self._client.delete_collection(self._name)
         except Exception:
             pass
         self._collection = self._client.create_collection(
-            COLLECTION, embedding_function=self._ef, metadata={"hnsw:space": "cosine"}
+            self._name, embedding_function=self._ef, metadata={"hnsw:space": "cosine"}
         )
         self._tables = {(t.schema.lower(), t.name.lower()): t for t in tables}
         if tables:

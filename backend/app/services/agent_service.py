@@ -129,6 +129,7 @@ class AgentService:
             await self._stack.aclose()
         await self.locks.aclose()
         await self.engine.dispose()
+        self.index.close()
 
     async def refresh_schema(self) -> int:
         tables = await introspect(self.engine, self.settings.target_schema_list)

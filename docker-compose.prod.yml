@@ -31,6 +31,8 @@ services:
       DATABASE_URL: postgresql+asyncpg://vigil:${POSTGRES_PASSWORD:-vigil}@postgres:5432/vigil
       TARGET_DATABASE_URL: postgresql+asyncpg://vigil_ro:vigil_ro@postgres:5432/vigil
       AUTO_CREATE_TABLES: "false"
+      # Only nginx can reach the backend, so trust its forwarded client IP (rate limits, audit log).
+      FORWARDED_ALLOW_IPS: "*"
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
       # Same-origin UI; CORS still needed if you ever call the API from another origin.
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
@@ -50,7 +52,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
-        VITE_API_URL: ""
+        VITE_API_URL: "/api"
     depends_on:
       backend:
         condition: service_healthy

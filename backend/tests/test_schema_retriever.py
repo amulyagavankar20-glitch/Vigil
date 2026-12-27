@@ -60,3 +60,18 @@ async def test_introspect_sqlite(tmp_path):
     assert by_name["orders"].foreign_keys == ["customer_id -> main.customers.id"]
     assert "Table main.orders" in by_name["orders"].to_document()
     await engine.dispose()
+
+
+def test_indexes_do_not_overwrite_each_other():
+    from app.tools.schema_retriever import HashEmbedding, SchemaIndex, TableInfo
+
+    def tables(schema):
+        return [TableInfo(schema, f"t{i}", [("id", "int")]) for i in range(8)]
+
+    first, second = SchemaIndex(HashEmbedding()), SchemaIndex(HashEmbedding())
+    first.build(tables("alpha"))
+    second.build(tables("beta"))
+    assert first.search("t1", {("alpha", "*")})
+    first.close()
+    assert second.search("t1", {("beta", "*")})
+    second.close()
