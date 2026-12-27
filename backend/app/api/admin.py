@@ -8,17 +8,14 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
 from app.core.rbac import CurrentUser, require_roles
 from app.core.security import hash_password
-from app.db.models import AuditLog, Permission, Role, TargetDatabaseConfig, User
+from app.db.models import AuditLog, Permission, Role, User
 from app.db.session import get_session
 from app.services.agent_service import AgentService, get_agent_service
 from app.services.audit import audit
-from app.services.target_db import (
-    ConfigError, ENV_REVISION, build_url, clear_target_config, describe, parse_schemas,
-    password_of, probe, save_target_config,
-)
+from app.api.database import DatabaseIn, DatabaseOut, DatabaseProbeOut, _candidate, _out
+from app.services.target_db import clear_user_target_config, probe, save_user_target_config
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 admin_only = require_roles("admin")
@@ -28,6 +25,47 @@ _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 
 def _ip(request: Request) -> str | None:
     return request.client.host if request.client else None
+
+
+# Backward-compatible admin routes. The configuration is still scoped to this admin account.
+@router.get("/database", response_model=DatabaseOut)
+async def get_own_database(admin: CurrentUser = Depends(admin_only), session: AsyncSession = Depends(get_session)):
+    return await _out(session, admin.id)
+
+
+@router.post("/database/test", response_model=DatabaseProbeOut)
+async def test_own_database(
+    body: DatabaseIn, admin: CurrentUser = Depends(admin_only), session: AsyncSession = Depends(get_session),
+):
+    url, schemas = await _candidate(body, admin.id, session)
+    return DatabaseProbeOut(**vars(await probe(url, schemas)))
+
+
+@router.put("/database", response_model=DatabaseOut)
+async def save_own_database(
+    body: DatabaseIn, request: Request, admin: CurrentUser = Depends(admin_only),
+    session: AsyncSession = Depends(get_session),
+):
+    url, schemas = await _candidate(body, admin.id, session)
+    result = await probe(url, schemas)
+    if not result.ok:
+        raise HTTPException(422, f"Could not connect: {result.error}")
+    if not result.read_only:
+        raise HTTPException(422, "Refusing to save a write-capable role. " + "; ".join(result.write_reasons))
+    await save_user_target_config(session, user_id=admin.id, url=url, schemas=schemas)
+    await audit(session, "database_config_updated", user_id=admin.id, ip=_ip(request),
+                host=body.host, database=body.database, username=body.username,
+                schemas=schemas, tables=len(result.tables))
+    return await _out(session, admin.id)
+
+
+@router.delete("/database", response_model=DatabaseOut)
+async def reset_own_database(
+    request: Request, admin: CurrentUser = Depends(admin_only), session: AsyncSession = Depends(get_session),
+):
+    await clear_user_target_config(session, admin.id)
+    await audit(session, "database_config_reset", user_id=admin.id, ip=_ip(request))
+    return await _out(session, admin.id)
 
 
 # ---------------------------------------------------------------- users
@@ -216,131 +254,6 @@ async def catalog(_: CurrentUser = Depends(admin_only), agent: AgentService = De
         (CatalogTable(schema_name=t.schema, name=t.name, comment=t.comment) for t in agent.index.all_tables()),
         key=lambda t: (t.schema_name, t.name),
     )
-
-
-# ---------------------------------------------------------------- target database
-class DatabaseIn(BaseModel):
-    host: str = Field(min_length=1, max_length=255)
-    port: int = Field(default=5432, ge=1, le=65535)
-    database: str = Field(min_length=1, max_length=63)
-    username: str = Field(min_length=1, max_length=63)
-    password: str = Field(default="", max_length=256)  # empty = keep the stored/environment password
-    schemas: str = Field(default="analytics", max_length=255)
-
-
-class DatabaseOut(BaseModel):
-    source: str  # "environment" | "saved"
-    host: str | None = None
-    port: int | None = None
-    database: str | None = None
-    username: str | None = None
-    has_password: bool = False
-    schemas: list[str] = Field(default_factory=list)
-    revision: str
-    updated_at: datetime | None = None
-    updated_by: str | None = None
-
-
-class DatabaseProbeOut(BaseModel):
-    ok: bool
-    error: str | None = None
-    server_version: str | None = None
-    current_user: str | None = None
-    database: str | None = None
-    tables: list[str] = Field(default_factory=list)
-    read_only: bool = False
-    write_reasons: list[str] = Field(default_factory=list)
-
-
-def _describe_or_empty(url: str) -> dict:
-    try:
-        return describe(url)
-    except Exception:
-        return {"host": None, "port": None, "database": None, "username": None, "has_password": False}
-
-
-async def _database_out(session: AsyncSession) -> DatabaseOut:
-    row = await session.get(TargetDatabaseConfig, 1)
-    if row is None:
-        s = get_settings()
-        return DatabaseOut(source="environment", schemas=s.target_schema_list,
-                           revision=ENV_REVISION, **_describe_or_empty(s.target_database_url))
-    email = None
-    if row.updated_by is not None:
-        email = await session.scalar(select(User.email).where(User.id == row.updated_by))
-    return DatabaseOut(
-        source="saved", schemas=parse_schemas(row.schemas), revision=row.revision,
-        updated_at=row.updated_at, updated_by=email, **_describe_or_empty(row.url),
-    )
-
-
-async def _password_for(body: DatabaseIn, session: AsyncSession) -> str:
-    """Blank password means "keep the stored one", else the environment URL's password."""
-    if body.password:
-        return body.password
-    row = await session.get(TargetDatabaseConfig, 1)
-    return password_of(row.url if row is not None else get_settings().target_database_url)
-
-
-def _candidate(body: DatabaseIn, password: str) -> tuple[str, list[str]]:
-    try:
-        schemas = parse_schemas(body.schemas)
-        url = build_url(host=body.host, port=body.port, database=body.database,
-                        username=body.username, password=password)
-    except ConfigError as e:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e))
-    return url, schemas
-
-
-@router.get("/database", response_model=DatabaseOut)
-async def get_database(_: CurrentUser = Depends(admin_only), session: AsyncSession = Depends(get_session)):
-    """Effective target DB. Passwords are never returned."""
-    return await _database_out(session)
-
-
-@router.post("/database/test", response_model=DatabaseProbeOut)
-async def test_database(
-    body: DatabaseIn, _: CurrentUser = Depends(admin_only), session: AsyncSession = Depends(get_session)
-):
-    """Try a connection and report whether the role is safe (read-only). Does not save."""
-    url, schemas = _candidate(body, await _password_for(body, session))
-    result = await probe(url, schemas)
-    return DatabaseProbeOut(**vars(result))
-
-
-@router.put("/database", response_model=DatabaseOut)
-async def set_database(
-    body: DatabaseIn, request: Request,
-    admin: CurrentUser = Depends(admin_only), session: AsyncSession = Depends(get_session),
-):
-    """Validate, then save. Each worker rebuilds its AgentService on its next request."""
-    url, schemas = _candidate(body, await _password_for(body, session))
-
-    result = await probe(url, schemas)
-    if not result.ok:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Could not connect: {result.error}")
-    if not result.read_only:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
-            "Refusing to save a write-capable role. " + "; ".join(result.write_reasons),
-        )
-
-    await save_target_config(session, url=url, schemas=schemas, user_id=admin.id)
-    await audit(session, "database_config_updated", user_id=admin.id, ip=_ip(request),
-                host=body.host, database=body.database, username=body.username,
-                schemas=schemas, tables=len(result.tables))
-    return await _database_out(session)
-
-
-@router.delete("/database", response_model=DatabaseOut)
-async def reset_database(
-    request: Request, admin: CurrentUser = Depends(admin_only),
-    session: AsyncSession = Depends(get_session),
-):
-    """Drop the saved config and fall back to TARGET_DATABASE_URL on the next request."""
-    await clear_target_config(session)
-    await audit(session, "database_config_reset", user_id=admin.id, ip=_ip(request))
-    return await _database_out(session)
 
 
 # ---------------------------------------------------------------- audit log

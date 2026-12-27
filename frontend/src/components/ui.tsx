@@ -1,16 +1,16 @@
 import type { ReactNode } from "react";
 
 export const inputCls =
-  "rounded-md border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-slate-500 focus:ring-1 focus:ring-slate-500 dark:border-slate-700 dark:bg-slate-900";
+  "rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none transition focus:border-moss-500 focus:ring-2 focus:ring-moss-100 dark:border-slate-700 dark:bg-slate-900 dark:focus:ring-moss-900";
 export const btnPrimary =
-  "rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-300";
+  "rounded-xl bg-moss-700 px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-moss-900/10 transition hover:-translate-y-px hover:bg-moss-900 disabled:translate-y-0 disabled:opacity-50 dark:bg-moss-500 dark:text-slate-950 dark:hover:bg-moss-100";
 export const btnGhost =
-  "rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800";
+  "rounded-xl border border-slate-200 bg-white/70 px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:border-moss-500 hover:bg-moss-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-300 dark:hover:border-moss-500 dark:hover:bg-slate-800";
 
 export function Spinner({ label = "Loading…" }: { label?: string }) {
   return (
     <span role="status" className="inline-flex items-center gap-2 text-sm text-slate-500">
-      <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-slate-300 border-t-slate-600 dark:border-slate-700 dark:border-t-slate-300" />
+      <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-moss-100 border-t-moss-700 dark:border-slate-700 dark:border-t-moss-300" />
       {label}
     </span>
   );
@@ -30,10 +30,10 @@ export function ErrorNote({ error, onRetry }: { error: string; onRetry?: () => v
 }
 
 const TONES = {
-  green: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300",
-  red: "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300",
-  amber: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
-  slate: "bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+  green: "bg-moss-100 text-moss-900 dark:bg-moss-900/60 dark:text-moss-100",
+  red: "bg-clay-100 text-clay-700 dark:bg-clay-700/20 dark:text-orange-200",
+  amber: "bg-saffron-100 text-saffron-700 dark:bg-saffron-700/20 dark:text-saffron-100",
+  slate: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
 } as const;
 
 export function Badge({ tone = "slate", children }: { tone?: keyof typeof TONES; children: ReactNode }) {

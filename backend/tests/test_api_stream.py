@@ -12,7 +12,7 @@ from app.services.agent_service import get_agent_service
 from tests.helpers import FakeLLM, make_service
 
 GROUP = "SELECT country, count(*) AS n FROM customers GROUP BY country ORDER BY country"
-ADMIN = {"username": "admin@safequery.dev", "password": "admin123"}
+ADMIN = {"username": "admin@vigil.dev", "password": "admin123"}
 
 
 def parse_sse(text: str) -> list[tuple[str, dict]]:

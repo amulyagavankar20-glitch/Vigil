@@ -1,6 +1,6 @@
 # Demo video script
 
-A 6–7 minute walkthrough of SafeQuery: ask in English, review the SQL, approve, see the result,
+A 6–7 minute walkthrough of Vigil: ask in English, review the SQL, approve, see the result,
 then show the controls that make it safe (RBAC, validation, audit, history).
 
 The script works in two modes:
@@ -39,9 +39,9 @@ Demo accounts (seeded when `SEED_DEMO_USERS=true`):
 
 | Role | Email | Password | Can query |
 |---|---|---|---|
-| Analyst | `analyst@safequery.dev` | `analyst123` | all `analytics` tables |
-| Viewer | `viewer@safequery.dev` | `viewer123` | `orders`, `order_items`, `products` |
-| Admin | `admin@safequery.dev` | `admin123` | `analytics` + admin pages |
+| Analyst | `analyst@vigil.dev` | `analyst123` | all `analytics` tables |
+| Viewer | `viewer@vigil.dev` | `viewer123` | `orders`, `order_items`, `products` |
+| Admin | `admin@vigil.dev` | `admin123` | `analytics` + admin pages |
 
 ---
 
@@ -51,7 +51,7 @@ Demo accounts (seeded when `SEED_DEMO_USERS=true`):
 
 **Narration:**
 
-> "Most text-to-SQL demos stop at 'the model wrote a query.' SafeQuery is about what happens next:
+> "Most text-to-SQL demos stop at 'the model wrote a query.' Vigil is about what happens next:
 > who is allowed to see which tables, who approves the query, and how it runs without the ability to
 > change anything."
 
@@ -61,7 +61,7 @@ Demo accounts (seeded when `SEED_DEMO_USERS=true`):
 
 **Actions:**
 
-1. Log in as `analyst@safequery.dev` / `analyst123`.
+1. Log in as `analyst@vigil.dev` / `analyst123`.
 2. Point at the header: role badge, theme toggle, Log out.
 3. Point at the left schema browser: `analytics.customers`, `orders`, `order_items`, `products`
    with columns and comments.
@@ -204,7 +204,7 @@ How many orders were cancelled?
 
 **Actions:**
 
-1. Log out, then log in as `viewer@safequery.dev` / `viewer123`.
+1. Log out, then log in as `viewer@vigil.dev` / `viewer123`.
 2. Point at the schema browser: only `orders`, `order_items`, `products` — no `customers`.
 3. Ask (exactly):
 
@@ -252,7 +252,7 @@ mid-recording unless you intend to keep it.
 
 **Actions:**
 
-1. Log in as `admin@safequery.dev` / `admin123`.
+1. Log in as `admin@vigil.dev` / `admin123`.
 2. Open **History**.
    - Switch scope to **All users**.
    - Filter status to `rejected` or search `customers`.
@@ -261,8 +261,8 @@ mid-recording unless you intend to keep it.
    - Show `query_submitted`, `query_executed`, `query_rejected`, `hitl_approve` / `hitl_reject`,
      `thread_access_denied`, `password_changed`.
 4. Open **Admin → Users** briefly: create/role/reset-password/deactivate controls.
-5. Open **Admin → Database** briefly: the effective connection card (source, revision, schemas), the
-   form and **Test connection**. Click **Test connection** — it connects as `safequery_ro`, reports
+5. Open **Account → Your database** briefly: the effective connection card (source, revision, schemas), the
+   form and **Test connection**. Click **Test connection** — it connects as `vigil_ro`, reports
    the Postgres version and the four `analytics` tables, and confirms the role is read-only. Do not
    save mid-recording unless you intend to keep the change; **Save & apply** rebuilds every worker on
    its next request.
@@ -326,8 +326,8 @@ That is expected. Use real LLM mode for a free-form demo.
 | Approval card never appears | Check `HITL_MODE`; `off` auto-approves, `risky` only pauses above the threshold. |
 | `/stream` or `/schema` hangs on first use | Old image without the lifespan fix. Rebuild: `docker compose up --build -d`. |
 | Login works but the schema is empty | The role has no grants. Check **Admin → Role access**. |
-| **Admin → Database** refuses to save: "write-capable role" | Working as designed. The role has `SUPERUSER`/`CREATEDB`/`CREATEROLE`/`BYPASSRLS`, schema `CREATE`, or table write privileges. Use a read-only role. |
-| **Admin → Database** cannot connect | Check host/port/credentials. From inside the container, a database on the host machine is `host.docker.internal`, not `localhost`. A blank password field reuses the stored password. |
+| **Account → Your database** refuses to save: "write-capable role" | Working as designed. The role has `SUPERUSER`/`CREATEDB`/`CREATEROLE`/`BYPASSRLS`, schema `CREATE`, or table write privileges. Use a read-only role. |
+| **Account → Your database** cannot connect | Check host/port/credentials and TLS mode. From inside the container, a database on the host machine is `host.docker.internal`, not `localhost`. A blank password field reuses the saved password. |
 | Numbers differ | The Postgres volume was initialised from a different `db/init` state. Reset with `docker compose down -v`. |
 | "This query is not waiting for approval" | The thread already finished or was resumed elsewhere. Reopen it from History to replay. |
 

@@ -87,7 +87,7 @@ class HashEmbedding(EmbeddingFunction[Documents]):
 
     @staticmethod
     def name() -> str:
-        return "safequery-hash"
+        return "vigil-hash"
 
     def get_config(self) -> dict:
         return {}

@@ -75,18 +75,20 @@ class QueryHistory(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
 
-class TargetDatabaseConfig(Base):
-    """Saved target-DB connection (single row, id=1). `revision` changes on every save so each
-    worker knows to rebuild its AgentService on the next request."""
+class UserTargetDatabaseConfig(Base):
+    """A user's private target database connection. Password is part of the URL."""
 
-    __tablename__ = "target_database_config"
+    __tablename__ = "user_target_database_config"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
-    url: Mapped[str] = mapped_column(Text)  # full SQLAlchemy URL; contains the read-only password
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    encrypted_url: Mapped[str] = mapped_column(Text)
     schemas: Mapped[str] = mapped_column(String(255), default="")
     revision: Mapped[str] = mapped_column(String(32))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
-    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
+# Backward-compatible import name for existing migrations and local tooling.
+TargetDatabaseConfig = UserTargetDatabaseConfig
 
 
 class AuditLog(Base):

@@ -1,7 +1,7 @@
 """SafeSQL: application-level guard (sqlglot) + restricted executor.
 
 Defence in depth: this module is the first layer. The second is the read-only
-Postgres role (`safequery_ro`) the executor connects with.
+Postgres role (`vigil_ro`) the executor connects with.
 """
 from __future__ import annotations
 

@@ -6,21 +6,21 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    database_url: str = "postgresql+asyncpg://safequery:safequery@localhost:5432/safequery"
+    database_url: str = "postgresql+asyncpg://vigil:vigil@localhost:5432/vigil"
     jwt_secret: str = "dev-secret-change-me"
     jwt_algorithm: str = "HS256"
     access_token_minutes: int = 30
     refresh_token_days: int = 7
     cors_origins: str = "http://localhost:5173"
-    seed_admin_email: str = "admin@safequery.dev"
+    seed_admin_email: str = "admin@vigil.dev"
     seed_admin_password: str = "admin123"
-    seed_demo_users: bool = False  # creates analyst@/viewer@safequery.dev with demo passwords
+    seed_demo_users: bool = False  # creates analyst@/viewer@vigil.dev with demo passwords
     auto_create_tables: bool = True  # dev/test convenience; production runs `alembic upgrade head` instead
     log_level: str = "INFO"
     bcrypt_rounds: int = 12
 
     # Target DB: always connect with the read-only role.
-    target_database_url: str = "postgresql+asyncpg://safequery_ro:safequery_ro@localhost:5432/safequery"
+    target_database_url: str = "postgresql+asyncpg://vigil_ro:vigil_ro@localhost:5432/vigil"
     target_schemas: str = "analytics"
     default_schema: str = "analytics"
     max_rows: int = 500

@@ -10,7 +10,7 @@ from app.main import app
 from app.services.agent_service import get_agent_service
 from tests.helpers import FakeLLM, make_service
 
-ADMIN = {"username": "admin@safequery.dev", "password": "admin123"}
+ADMIN = {"username": "admin@vigil.dev", "password": "admin123"}
 
 
 async def login(client, email, password, expect=200):
@@ -28,9 +28,9 @@ async def env(client, target_db, monkeypatch):
     app.dependency_overrides[get_agent_service] = lambda: svc
     env = type("Env", (), {})()
     env.c = client
-    env.admin = await login(client, "admin@safequery.dev", "admin123")
-    env.analyst = await login(client, "analyst@safequery.dev", "analyst123")
-    env.viewer = await login(client, "viewer@safequery.dev", "viewer123")
+    env.admin = await login(client, "admin@vigil.dev", "admin123")
+    env.analyst = await login(client, "analyst@vigil.dev", "analyst123")
+    env.viewer = await login(client, "viewer@vigil.dev", "viewer123")
     yield env
     app.dependency_overrides.clear()
 
@@ -94,20 +94,20 @@ async def test_create_user_validation(env):
 @pytest.mark.asyncio
 async def test_deactivated_user_loses_access_immediately(env):
     async with SessionLocal() as s:
-        uid = (await s.scalar(select(User).where(User.email == "viewer@safequery.dev"))).id
+        uid = (await s.scalar(select(User).where(User.email == "viewer@vigil.dev"))).id
     assert (await env.c.get("/schema", headers=env.viewer)).status_code == 200
     r = await env.c.patch(f"/admin/users/{uid}", headers=env.admin, json={"is_active": False})
     assert r.status_code == 200 and r.json()["is_active"] is False
     assert (await env.c.get("/schema", headers=env.viewer)).status_code == 401  # already-issued token is dead
-    await login(env.c, "viewer@safequery.dev", "viewer123", expect=401)
+    await login(env.c, "viewer@vigil.dev", "viewer123", expect=401)
     await env.c.patch(f"/admin/users/{uid}", headers=env.admin, json={"is_active": True})
-    await login(env.c, "viewer@safequery.dev", "viewer123")
+    await login(env.c, "viewer@vigil.dev", "viewer123")
 
 
 @pytest.mark.asyncio
 async def test_role_change_applies_to_existing_token(env):
     async with SessionLocal() as s:
-        uid = (await s.scalar(select(User).where(User.email == "viewer@safequery.dev"))).id
+        uid = (await s.scalar(select(User).where(User.email == "viewer@vigil.dev"))).id
     assert {t["name"] for t in (await env.c.get("/schema", headers=env.viewer)).json()} == {"orders"}
     await env.c.patch(f"/admin/users/{uid}", headers=env.admin, json={"role": "analyst"})
     assert {t["name"] for t in (await env.c.get("/schema", headers=env.viewer)).json()} == {"customers", "orders"}
@@ -118,11 +118,11 @@ async def test_role_change_applies_to_existing_token(env):
 @pytest.mark.asyncio
 async def test_password_reset_not_logged_and_works(env):
     async with SessionLocal() as s:
-        uid = (await s.scalar(select(User).where(User.email == "viewer@safequery.dev"))).id
+        uid = (await s.scalar(select(User).where(User.email == "viewer@vigil.dev"))).id
     r = await env.c.patch(f"/admin/users/{uid}", headers=env.admin, json={"password": "brand-new-pw"})
     assert r.status_code == 200
-    await login(env.c, "viewer@safequery.dev", "viewer123", expect=401)
-    await login(env.c, "viewer@safequery.dev", "brand-new-pw")
+    await login(env.c, "viewer@vigil.dev", "viewer123", expect=401)
+    await login(env.c, "viewer@vigil.dev", "brand-new-pw")
     detail = (await audit_rows("user_updated"))[-1].detail
     assert detail["changes"] == {"password_reset": True} and "brand-new-pw" not in str(detail)
 
@@ -184,7 +184,7 @@ async def test_audit_listing_filter_and_pagination(env):
     r = await env.c.get("/admin/audit?action=login", headers=env.admin)
     body = r.json()
     assert body["total"] >= 3 and all(i["action"] == "login" for i in body["items"])
-    assert {"admin@safequery.dev", "analyst@safequery.dev"} <= {i["user_email"] for i in body["items"]}
+    assert {"admin@vigil.dev", "analyst@vigil.dev"} <= {i["user_email"] for i in body["items"]}
     p1 = (await env.c.get("/admin/audit?limit=2&offset=0", headers=env.admin)).json()
     p2 = (await env.c.get("/admin/audit?limit=2&offset=2", headers=env.admin)).json()
     assert len(p1["items"]) == 2 and p1["total"] == p2["total"]
@@ -196,9 +196,9 @@ async def test_audit_listing_filter_and_pagination(env):
 
 @pytest.mark.asyncio
 async def test_failed_login_is_audited(env):
-    await login(env.c, "viewer@safequery.dev", "wrong", expect=401)
+    await login(env.c, "viewer@vigil.dev", "wrong", expect=401)
     row = (await audit_rows("login_failed"))[-1]
-    assert row.detail["email"] == "viewer@safequery.dev" and row.user_id is not None
+    assert row.detail["email"] == "viewer@vigil.dev" and row.user_id is not None
 
 
 @pytest.mark.asyncio
@@ -238,7 +238,7 @@ async def test_history_scoping_filter_search_pagination(env):
     assert (await env.c.get("/history?scope=all", headers=env.analyst)).status_code == 403
     everything = (await env.c.get("/history?scope=all", headers=env.admin)).json()
     assert everything["total"] == 4 and {i["user_email"] for i in everything["items"]} == {
-        "analyst@safequery.dev", "viewer@safequery.dev"}
+        "analyst@vigil.dev", "viewer@vigil.dev"}
     assert (await env.c.get("/history?limit=0", headers=env.analyst)).status_code == 422
 
 

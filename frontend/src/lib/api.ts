@@ -340,10 +340,10 @@ export interface DatabaseConfig {
   database: string | null;
   username: string | null;
   has_password: boolean;
+  ssl_mode: "prefer" | "require" | "disable";
   schemas: string[];
   revision: string;
   updated_at: string | null;
-  updated_by: string | null;
 }
 
 export interface DatabaseInput {
@@ -353,6 +353,7 @@ export interface DatabaseInput {
   username: string;
   password: string;
   schemas: string;
+  ssl_mode: "prefer" | "require" | "disable";
 }
 
 export interface DatabaseProbe {
@@ -366,7 +367,7 @@ export interface DatabaseProbe {
   write_reasons: string[];
 }
 
-export const adminDatabase = () => json<DatabaseConfig>("/admin/database");
-export const adminTestDatabase = (b: DatabaseInput) => json<DatabaseProbe>("/admin/database/test", send("POST", b));
-export const adminSaveDatabase = (b: DatabaseInput) => json<DatabaseConfig>("/admin/database", send("PUT", b));
-export const adminResetDatabase = () => json<DatabaseConfig>("/admin/database", { method: "DELETE" });
+export const userDatabase = () => json<DatabaseConfig>("/database");
+export const userTestDatabase = (b: DatabaseInput) => json<DatabaseProbe>("/database/test", send("POST", b));
+export const userSaveDatabase = (b: DatabaseInput) => json<DatabaseConfig>("/database", send("PUT", b));
+export const userResetDatabase = () => json<DatabaseConfig>("/database", { method: "DELETE" });

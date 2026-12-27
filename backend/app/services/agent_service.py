@@ -5,17 +5,20 @@ import logging
 from contextlib import AsyncExitStack
 from typing import Any, AsyncIterator
 
-from fastapi import HTTPException
+from fastapi import Depends, HTTPException
 from langgraph.types import Command
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import Settings, get_settings
 from app.core.rbac import CurrentUser
+from app.api.deps import get_current_user
 from app.db.session import SessionLocal
 from app.graph.agent import GraphDeps, build_graph
 from app.graph.checkpoint import open_checkpointer
 from app.graph.llm import make_llm
-from app.services.target_db import ENV_REVISION, TargetConfig, apply_target_config, load_target_config
+from app.services.target_db import (
+    ENV_REVISION, TargetConfig, apply_target_config, load_user_target_config,
+)
 from app.services.thread_lock import ThreadLock
 from app.tools.safe_sql import SafeExecutor
 from app.tools.schema_retriever import SchemaIndex, TableInfo, introspect, make_embedding_function
@@ -210,6 +213,7 @@ class AgentService:
 
 
 _service: AgentService | None = None
+_user_services: dict[int, AgentService] = {}
 _lock = asyncio.Lock()
 # Replaced services are kept briefly so in-flight streams can finish before their engines close.
 _retired: set[AgentService] = set()
@@ -217,7 +221,7 @@ _retire_tasks: set[asyncio.Task] = set()
 RETIRE_SECONDS = 60.0
 
 
-async def _load_target() -> TargetConfig | None:
+async def _load_target(user_id: int | None = None) -> TargetConfig | None:
     """Read the saved config in its own session, closed before AgentService.create runs.
 
     Creating the service opens the Postgres checkpointer, whose setup() runs CREATE INDEX
@@ -225,7 +229,7 @@ async def _load_target() -> TargetConfig | None:
     startup deadlock, so the session is always closed first.
     """
     async with SessionLocal() as session:
-        return await load_target_config(session)
+        return await load_user_target_config(session, user_id) if user_id is not None else None
 
 
 def _retire(service: AgentService) -> None:
@@ -241,14 +245,17 @@ def _retire(service: AgentService) -> None:
     task.add_done_callback(_retire_tasks.discard)
 
 
-async def _service_for(config: TargetConfig | None) -> AgentService:
+async def _service_for(config: TargetConfig | None, user_id: int | None = None) -> AgentService:
     global _service
+    services = _user_services if user_id is not None else None
     revision = config.revision if config else ENV_REVISION
-    if _service is not None and _service.revision == revision:
-        return _service
+    current = services.get(user_id) if services is not None else _service
+    if current is not None and current.revision == revision:
+        return current
     async with _lock:
-        if _service is not None and _service.revision == revision:
-            return _service
+        current = services.get(user_id) if services is not None else _service
+        if current is not None and current.revision == revision:
+            return current
         try:
             service = await AgentService.create(
                 apply_target_config(get_settings(), config), revision=revision
@@ -259,18 +266,31 @@ async def _service_for(config: TargetConfig | None) -> AgentService:
         except Exception:
             log.exception("agent service failed to start")
             raise HTTPException(503, "Query service is unavailable (could not reach the target database).")
-        old, _service = _service, service
+        if services is not None:
+            old = services.get(user_id)
+            services[user_id] = service
+        else:
+            old, _service = _service, service
         if old is not None:
             _retire(old)
-    return _service
+    return service
 
 
-async def get_agent_service() -> AgentService:
+async def get_agent_service(user: CurrentUser = Depends(get_current_user)) -> AgentService:
     """FastAPI dependency. Rebuilds when the saved target-database revision changes.
 
     Failures are not cached, so a fixed config recovers without a restart.
     """
-    return await _service_for(await _load_target())
+    if not isinstance(user, CurrentUser):  # direct internal call (startup/tests), not request DI
+        return await _service_for(await _load_target())
+    config = await _load_target(user.id)
+    # Accounts without an override share the safe deployment default service.
+    return await _service_for(config, user.id if config is not None else None)
+
+
+async def get_default_agent_service() -> AgentService:
+    """Default environment target used for warm startup and internal health checks."""
+    return await _service_for(None)
 
 
 async def close_agent_service() -> None:
@@ -283,6 +303,9 @@ async def close_agent_service() -> None:
     for retired in list(_retired):
         await retired.aclose()
     _retired.clear()
+    for service in list(_user_services.values()):
+        await service.aclose()
+    _user_services.clear()
     if _service is not None:
         await _service.aclose()
         _service = None

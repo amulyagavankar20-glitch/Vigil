@@ -1,4 +1,4 @@
--- Sample target data for demos. Lives in the `analytics` schema, readable by safequery_ro only.
+-- Sample target data for demos. Lives in the `analytics` schema, readable by vigil_ro only.
 CREATE SCHEMA IF NOT EXISTS analytics;
 
 CREATE TABLE analytics.customers (
@@ -68,5 +68,5 @@ SELECT 1 + (g % 1500),
 FROM generate_series(1, 4000) g
 JOIN analytics.products p ON p.id = 1 + LEAST(49, floor(50 * power((g * 104729 % 4000) / 4000.0, 2))::int);
 
-GRANT USAGE ON SCHEMA analytics TO safequery_ro;
-GRANT SELECT ON ALL TABLES IN SCHEMA analytics TO safequery_ro;
+GRANT USAGE ON SCHEMA analytics TO vigil_ro;
+GRANT SELECT ON ALL TABLES IN SCHEMA analytics TO vigil_ro;

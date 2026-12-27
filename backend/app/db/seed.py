@@ -6,7 +6,7 @@ from app.core.security import hash_password
 from app.db.models import Permission, Role, User
 from app.services.thread_lock import advisory_key
 
-SEED_LOCK_NAME = "safequery:seed"
+SEED_LOCK_NAME = "vigil:seed"
 
 ROLES = {
     "viewer": "Sales data without customer PII",
@@ -23,8 +23,8 @@ ROLE_GRANTS = {
 }
 
 DEMO_USERS = [
-    ("analyst@safequery.dev", "Demo Analyst", "analyst", "analyst123"),
-    ("viewer@safequery.dev", "Demo Viewer", "viewer", "viewer123"),
+    ("analyst@vigil.dev", "Demo Analyst", "analyst", "analyst123"),
+    ("viewer@vigil.dev", "Demo Viewer", "viewer", "viewer123"),
 ]
 
 

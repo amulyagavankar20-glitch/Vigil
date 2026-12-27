@@ -1,7 +1,7 @@
 """Integration tests against a real PostgreSQL. Skipped unless SQ_TEST_PG=host:port is set.
 
-Expects the compose database state: user `safequery` (superuser), db `safequery`, and db/init/*.sql applied
-(role `safequery_ro`, schema `analytics` with sample data).
+Expects the compose database state: user `vigil` (superuser), db `vigil`, and db/init/*.sql applied
+(role `vigil_ro`, schema `analytics` with sample data).
 """
 import asyncio
 import os
@@ -23,8 +23,8 @@ from app.services.thread_lock import ThreadLock
 HOSTPORT = os.getenv("SQ_TEST_PG")
 pytestmark = pytest.mark.skipif(not HOSTPORT, reason="set SQ_TEST_PG=host:port to run Postgres integration tests")
 
-ADMIN_URL = f"postgresql+asyncpg://safequery:safequery@{HOSTPORT}/safequery"
-RO_URL = f"postgresql+asyncpg://safequery_ro:safequery_ro@{HOSTPORT}/safequery"
+ADMIN_URL = f"postgresql+asyncpg://vigil:vigil@{HOSTPORT}/vigil"
+RO_URL = f"postgresql+asyncpg://vigil_ro:vigil_ro@{HOSTPORT}/vigil"
 
 
 def pg_settings(**kw) -> Settings:

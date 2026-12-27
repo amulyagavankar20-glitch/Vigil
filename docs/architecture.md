@@ -1,6 +1,6 @@
 # Architecture
 
-SafeQuery turns a natural-language question into **one** read-only SQL query. The design is built
+Vigil turns a natural-language question into **one** read-only SQL query. The design is built
 around three invariants:
 
 1. **The model never decides what a user may read.** Grants are resolved from the database, applied
@@ -38,7 +38,7 @@ flowchart LR
     end
 
     subgraph PG["PostgreSQL 16"]
-        APP[("public<br/>users · roles · permissions<br/>query_history · audit_logs<br/>target_database_config<br/>LangGraph checkpoints")]
+        APP[("public<br/>users · roles · permissions<br/>query_history · audit_logs<br/>user_target_database_config<br/>LangGraph checkpoints")]
         ANA[("analytics<br/>customers · orders<br/>order_items · products")]
     end
 
@@ -64,23 +64,23 @@ flowchart LR
     GRAPH --> CP
     CP --> APP
     IDX -.->|introspection at startup| ANA
-    EXEC -->|"safequery_ro<br/>read-only transaction"| ANA
+    EXEC -->|"vigil_ro<br/>read-only transaction"| ANA
 ```
 
 Notes:
 
 - In Docker Compose, `public` and `analytics` live in the **same** Postgres instance. They are
-  separated by database role: the app connects as `safequery`, the executor as `safequery_ro`.
-  The app's own tables deliberately have **no grants** for `safequery_ro`.
+  separated by database role: the app connects as `vigil`, the executor as `vigil_ro`.
+  The app's own tables deliberately have **no grants** for `vigil_ro`.
 - Chroma stores schema documents only. With `CHROMA_DIR` empty (the default) the index is rebuilt
   from live introspection at startup and is ephemeral.
 - The checkpointer uses Postgres when `DATABASE_URL` is Postgres, SQLite for SQLite dev URLs, and
   memory otherwise.
 - `AgentService` owns the target-DB engine, schema index, checkpointer, compiled graph and the
   per-thread locks. It is created during FastAPI lifespan startup, not inside a request (see §6).
-- The saved target-DB row (`target_database_config`, one row) overrides `TARGET_DATABASE_URL` and
-  carries a revision token. `get_agent_service()` compares it with the live service's revision and
-  rebuilds on the next request when it changes (see §6.4).
+- A per-user saved target row overrides `TARGET_DATABASE_URL` and carries a revision token.
+  `get_agent_service()` compares it with that user's live service revision and rebuilds on the next
+  request when it changes (see §6.4).
 - With more than one worker, `ThreadLock` uses a Postgres advisory lock keyed by `thread_id`; the
   in-process `asyncio` lock is only the SQLite/dev fallback.
 - Rate limiting is in-process, so with N workers the effective budget is N× the configured limit.
@@ -242,14 +242,14 @@ are written to be safe to show to users.
 
 `SafeExecutor`:
 
-- connects with the effective target URL as `safequery_ro` (or the saved Admin → Database role);
+- connects with the effective target URL as the deployment read-only role or the account's saved role;
 - opens `SET TRANSACTION READ ONLY` and `SET LOCAL statement_timeout = STATEMENT_TIMEOUT_MS`;
 - fetches at most `MAX_ROWS + 1` rows, then trims to `MAX_ROWS` so truncation is detectable;
 - uses a small pool (`pool_size=3`, no overflow).
 
 The read-only role is the second layer, not a replacement for the validator: the validator is what
 enforces per-user table grants, which a single database role cannot express. A connection saved from
-Admin → Database is refused unless the role is verified read-only first (§6.4).
+Account → Your database refuses to save unless the role is verified read-only first (§6.4).
 
 ### 4.5 Human-in-the-loop contract
 
@@ -297,7 +297,7 @@ erDiagram
     roles }o--o{ permissions : granted
     users ||--o{ query_history : owns
     users ||--o{ audit_logs : acts
-    users ||--o| target_database_config : updates
+    users ||--o| user_target_database_config : owns
 
     roles {
         int id PK
@@ -336,13 +336,12 @@ erDiagram
         string ip
         datetime created_at
     }
-    target_database_config {
-        int id PK
-        text url
+    user_target_database_config {
+        int user_id PK
+        text encrypted_url
         string schemas
         string revision
         datetime updated_at
-        int updated_by FK
     }
 ```
 
@@ -350,9 +349,10 @@ erDiagram
 LangGraph checkpoint tables live in the same database and are managed by the checkpointer's
 idempotent `setup()`.
 
-`target_database_config` is a single row (`id = 1`). `url` holds the full SQLAlchemy URL, including
-the read-only password, in plaintext; `revision` changes on every save/reset so workers can detect it.
-Absence of the row means "use `TARGET_DATABASE_URL`".
+`user_target_database_config` has one row per user. It stores an encrypted SQLAlchemy URL, including
+the read-only password, plus schemas, a revision, and update time. Absence means use the environment
+target. The encryption key is derived from `JWT_SECRET`; rotating that secret means users must
+re-enter their target credentials.
 
 ---
 
@@ -371,10 +371,10 @@ restart.
 
 Two startup operations are serialized across workers with Postgres advisory locks:
 
-- **Checkpointer setup** (`safequery:checkpointer-setup`): a session-level advisory lock on a
+- **Checkpointer setup** (`vigil:checkpointer-setup`): a session-level advisory lock on a
   separate autocommit connection. `CREATE INDEX CONCURRENTLY` cannot run inside a transaction, so
   the lock connection stays idle without an open transaction while `setup()` runs.
-- **Seed** (`safequery:seed`): a transaction-scoped advisory lock inside the seed session, so two
+- **Seed** (`vigil:seed`): a transaction-scoped advisory lock inside the seed session, so two
   workers cannot race the insert-if-missing checks into a unique-constraint failure.
 
 ### 6.2 Streaming and per-thread locking
@@ -400,23 +400,23 @@ cluster-wide limit is roughly N× the configured value.
 
 SQLite keeps the in-process lock fallback, so do not run multiple workers against SQLite.
 
-### 6.4 Target-database reload (Admin → Database)
+### 6.4 Per-user target-database reload (Account → Your database)
 
-The saved connection lives in `target_database_config` (one row, `id = 1`) and overrides
-`TARGET_DATABASE_URL` / `TARGET_SCHEMAS` / `DEFAULT_SCHEMA` when present. The row carries a random
+The saved connection lives in `user_target_database_config` and overrides
+`TARGET_DATABASE_URL` / `TARGET_SCHEMAS` / `DEFAULT_SCHEMA` for that account. The row carries a random
 `revision` token (a uuid4 hex, regenerated on every save), not a counter, so save → delete → save
 across workers can never look like "no change".
 
 ```text
-GET  /admin/database           effective config, no password ever returned
-POST /admin/database/test      connect + verify, saves nothing
-PUT  /admin/database           verify, then save + bump revision      -> audited
-DELETE /admin/database         drop the row, fall back to the env URL -> audited
+GET  /database                 caller's effective config, no password returned
+POST /database/test            connect + verify, saves nothing
+PUT  /database                 verify, encrypt, save per user        -> audited
+DELETE /database               drop caller's row, use env URL         -> audited
 ```
 
 Reload protocol per worker:
 
-1. `get_agent_service()` reads the saved row in its own short-lived session (`_load_target`), which
+1. `get_agent_service()` reads the caller's saved row in its own short-lived session (`_load_target`), which
    is closed **before** `AgentService.create` runs — the same CREATE INDEX CONCURRENTLY deadlock
    rule as §6.1.
 2. The live service's `revision` is compared with the saved one (the sentinel `environment` means
@@ -432,9 +432,9 @@ stored one (else the environment URL's); errors are scrubbed so a DSN-embedded p
 echoed. RBAC is untouched — per-role grants still decide what each user may query; the config only
 changes where the schema comes from.
 
-Trade-off: the saved URL, including the read-only password, is stored in plaintext in the app DB.
-The credential is intentionally write-incapable, but the app DB must be protected accordingly (or
-keep the credential in the environment instead).
+The saved URL is encrypted in the app DB. The backend still needs network access to customer
+databases; deployment owners must configure firewall allowlists or private networking and TLS. This
+is per-user connection isolation, not a full organization/tenant identity model.
 
 ---
 
@@ -443,7 +443,7 @@ keep the credential in the environment instead).
 | Variable | Effect |
 |---|---|
 | `DATABASE_URL` | App DB + checkpointer. Postgres → persistent checkpoints. |
-| `TARGET_DATABASE_URL` | Target DB default (read-only role); a saved Admin → Database row wins. |
+| `TARGET_DATABASE_URL` | Target DB default (read-only role) for accounts without a saved connection. |
 | `TARGET_SCHEMAS` / `DEFAULT_SCHEMA` | Schemas introspected and the schema used for unqualified names. |
 | `LLM_PROVIDER` | `groq` (default) or `oracle` (offline demo; answers only golden-set questions). |
 | `EMBEDDINGS` | `default` (bundled ONNX MiniLM) or `hash` (offline/test). |
@@ -467,7 +467,7 @@ keep the credential in the environment instead).
 - **Chroma index is in-process and rebuilt at startup**; new target tables need
   `POST /schema/refresh` (admin) or a restart. A saved target-DB connection rebuilds on each worker's
   next request (§6.4).
-- **The saved target-DB URL is plaintext in the app DB** (§6.4). It is a read-only credential by
-  construction, but protect the app DB or use the environment instead.
+- **Per-user databases are not organization tenants.** Accounts get separate target connections,
+  while roles and table grants remain global. A multi-user customer organization model is future work.
 - **No browser e2e suite** committed; the UI is type-checked/built and manually exercised.
 - **Oracle mode is a demo harness**, not an LLM: it only answers exact golden-set questions.

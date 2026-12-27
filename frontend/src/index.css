@@ -1,3 +1,80 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --sq-ink: #292a22;
+  --sq-muted: #777568;
+  --sq-moss: #71834d;
+  --sq-moss-deep: #52613a;
+  --sq-clay: #df7859;
+  --sq-plum: #8a5d7e;
+  --sq-paper: #f7f3e9;
+  --sq-line: #e6dfcf;
+}
+
+@layer base {
+  html { min-height: 100%; background: var(--sq-paper); }
+  body {
+    @apply min-h-screen antialiased;
+    color: var(--sq-ink);
+    background:
+      radial-gradient(ellipse at 7% -10%, rgba(113, 131, 77, .13), transparent 36rem),
+      radial-gradient(ellipse at 96% 7%, rgba(223, 120, 89, .10), transparent 31rem),
+      var(--sq-paper);
+    font-feature-settings: "ss01" on;
+  }
+  .dark body {
+    color: #eee9dd;
+    background:
+      radial-gradient(ellipse at 7% -10%, rgba(113, 131, 77, .16), transparent 36rem),
+      radial-gradient(ellipse at 96% 7%, rgba(138, 93, 126, .13), transparent 31rem),
+      #191b17;
+  }
+  ::selection { background: rgba(113, 131, 77, .26); }
+  :focus-visible { outline: 2px solid var(--sq-moss); outline-offset: 2px; }
+}
+
+@layer components {
+  .chart-panel {
+    @apply overflow-hidden rounded-2xl border bg-white p-4;
+    border-color: var(--sq-line);
+    box-shadow: 0 14px 40px rgba(28, 55, 61, .06);
+  }
+  .dark .chart-panel {
+    @apply border-slate-800 bg-slate-900/80;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, .14);
+  }
+  .chart-head { @apply flex flex-wrap items-center justify-between gap-3; }
+  .chart-eyebrow { @apply text-[10px] font-bold tracking-[.18em]; color: var(--sq-moss-deep); }
+  .dark .chart-eyebrow { color: #c5d29d; }
+  .chart-title { @apply mt-1 text-sm font-semibold; color: var(--sq-ink); }
+  .dark .chart-title { color: #eee9dd; }
+  .chart-title span { @apply font-normal; color: var(--sq-muted); }
+  .chart-switch { @apply inline-flex rounded-xl border p-1; border-color: var(--sq-line); background: #f7f3e9; }
+  .dark .chart-switch { @apply border-slate-700 bg-slate-950/60; }
+  .chart-switch button { @apply rounded-lg px-3 py-1.5 text-xs font-medium transition; color: var(--sq-muted); }
+  .chart-switch button[aria-pressed="true"] { @apply bg-white shadow-sm; color: var(--sq-moss-deep); }
+  .dark .chart-switch button[aria-pressed="true"] { @apply bg-slate-800; color: #c5d29d; }
+  .chart-legend { @apply mt-4 flex flex-wrap gap-2; }
+  .chart-legend button { @apply inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs transition; border-color: var(--sq-line); }
+  .chart-legend button:hover { @apply -translate-y-px; }
+  .chart-legend button span { @apply h-2.5 w-2.5 rounded-full; }
+  .chart-legend button.is-muted { @apply opacity-40; }
+  .chart-stage { @apply mt-3 h-64 w-full; color: var(--sq-muted); }
+  .chart-empty { @apply grid h-full place-items-center rounded-xl border border-dashed text-sm; border-color: var(--sq-line); }
+  .chart-brush { @apply mt-1; }
+  .chart-foot { @apply mt-2 flex flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs; border-color: var(--sq-line); color: var(--sq-muted); }
+  .chart-foot button { @apply font-semibold underline underline-offset-2; color: var(--sq-clay); }
+}
+
+@screen sm {
+  .chart-panel { @apply p-5; }
+  .chart-title { @apply text-base; }
+  .chart-stage { @apply h-72; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+}

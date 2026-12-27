@@ -2,17 +2,17 @@
 -- Created now so the isolation story is in place from day one.
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'safequery_ro') THEN
-    CREATE ROLE safequery_ro LOGIN PASSWORD 'safequery_ro';
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'vigil_ro') THEN
+    CREATE ROLE vigil_ro LOGIN PASSWORD 'vigil_ro';
   END IF;
 END $$;
 
-ALTER ROLE safequery_ro SET statement_timeout = '10s';
-ALTER ROLE safequery_ro SET default_transaction_read_only = on;
-ALTER ROLE safequery_ro CONNECTION LIMIT 5;
+ALTER ROLE vigil_ro SET statement_timeout = '10s';
+ALTER ROLE vigil_ro SET default_transaction_read_only = on;
+ALTER ROLE vigil_ro CONNECTION LIMIT 5;
 
-REVOKE ALL ON SCHEMA public FROM safequery_ro;
+REVOKE ALL ON SCHEMA public FROM vigil_ro;
 -- Target data lives in its own schema; grants are added in Phase 2.
 CREATE SCHEMA IF NOT EXISTS analytics;
-GRANT USAGE ON SCHEMA analytics TO safequery_ro;
-ALTER DEFAULT PRIVILEGES IN SCHEMA analytics GRANT SELECT ON TABLES TO safequery_ro;
+GRANT USAGE ON SCHEMA analytics TO vigil_ro;
+ALTER DEFAULT PRIVILEGES IN SCHEMA analytics GRANT SELECT ON TABLES TO vigil_ro;

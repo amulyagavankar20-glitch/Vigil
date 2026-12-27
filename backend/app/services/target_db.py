@@ -6,6 +6,8 @@ with the revision of its live `AgentService` and rebuilds on the next request wh
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -15,9 +17,10 @@ from sqlalchemy import text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
+from cryptography.fernet import Fernet, InvalidToken
 
-from app.core.config import Settings
-from app.db.models import TargetDatabaseConfig
+from app.core.config import Settings, get_settings
+from app.db.models import UserTargetDatabaseConfig
 from app.tools.schema_retriever import introspect
 
 DRIVER = "postgresql+asyncpg"
@@ -27,6 +30,31 @@ _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 
 class ConfigError(ValueError):
     """Invalid database settings. The message is safe to show the admin."""
+
+
+def _credential_cipher(namespace: str = "vigil") -> Fernet:
+    # Derive a dedicated encryption key from the deployment JWT secret. Rotating JWT_SECRET
+    # also requires users to reconnect their database, which is safer than retaining old keys.
+    material = (get_settings().jwt_secret + f":{namespace}-target-db-v1").encode()
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(material).digest()))
+
+
+def encrypt_target_url(url: str) -> str:
+    return _credential_cipher().encrypt(url.encode()).decode()
+
+
+def decrypt_target_url(value: str) -> str:
+    try:
+        return _credential_cipher().decrypt(value.encode()).decode()
+    except InvalidToken:
+        # Keep rows encrypted before the Vigil rename readable. New values are always encrypted
+        # with the current namespace by encrypt_target_url().
+        try:
+            return _credential_cipher("safequery").decrypt(value.encode()).decode()
+        except (InvalidToken, ValueError) as e:
+            raise ConfigError("Saved database credentials cannot be decrypted. Reconnect this database.") from e
+    except ValueError as e:
+        raise ConfigError("Saved database credentials cannot be decrypted. Reconnect this database.") from e
 
 
 @dataclass(frozen=True)
@@ -59,14 +87,18 @@ def parse_schemas(raw: str) -> list[str]:
     return names
 
 
-def build_url(*, host: str, port: int, database: str, username: str, password: str) -> str:
+def build_url(*, host: str, port: int, database: str, username: str, password: str,
+              ssl_mode: str = "prefer") -> str:
     host, database, username = host.strip(), database.strip(), username.strip()
     if not host or not database or not username:
         raise ConfigError("Host, database and username are required.")
     if not (1 <= int(port) <= 65535):
         raise ConfigError("Port must be between 1 and 65535.")
+    if ssl_mode not in {"prefer", "require", "disable"}:
+        raise ConfigError("SSL mode must be prefer, require, or disable.")
     return URL.create(
-        DRIVER, username=username, password=password or "", host=host, port=int(port), database=database
+        DRIVER, username=username, password=password or "", host=host, port=int(port), database=database,
+        query={"ssl": ssl_mode},
     ).render_as_string(hide_password=False)
 
 
@@ -78,6 +110,7 @@ def describe(url: str) -> dict:
         "database": u.database,
         "username": u.username,
         "has_password": bool(u.password),
+        "ssl_mode": u.query.get("ssl", "prefer"),
     }
 
 
@@ -166,35 +199,32 @@ def _friendly(e: Exception) -> str:
 
 
 # ---------------------------------------------------------------- persistence
-async def load_target_config(session: AsyncSession) -> TargetConfig | None:
-    row = await session.get(TargetDatabaseConfig, 1)
+async def load_user_target_config(session: AsyncSession, user_id: int) -> TargetConfig | None:
+    row = await session.get(UserTargetDatabaseConfig, user_id)
     if row is None:
         return None
-    return TargetConfig(url=row.url, schemas=parse_schemas(row.schemas), revision=row.revision)
+    return TargetConfig(url=decrypt_target_url(row.encrypted_url), schemas=parse_schemas(row.schemas),
+                        revision=row.revision)
 
 
-async def save_target_config(
-    session: AsyncSession, *, url: str, schemas: list[str], user_id: int
+async def save_user_target_config(
+    session: AsyncSession, *, user_id: int, url: str, schemas: list[str]
 ) -> TargetConfig:
     revision = uuid.uuid4().hex
-    joined = ",".join(schemas)
-    row = await session.get(TargetDatabaseConfig, 1)
+    row = await session.get(UserTargetDatabaseConfig, user_id)
     if row is None:
-        row = TargetDatabaseConfig(
-            id=1, url=url, schemas=joined, revision=revision,
-            updated_at=datetime.now(timezone.utc), updated_by=user_id,
-        )
+        row = UserTargetDatabaseConfig(user_id=user_id, encrypted_url=encrypt_target_url(url),
+                                       schemas=",".join(schemas), revision=revision)
         session.add(row)
     else:
-        row.url, row.schemas, row.revision = url, joined, revision
-        row.updated_by = user_id
+        row.encrypted_url, row.schemas, row.revision = encrypt_target_url(url), ",".join(schemas), revision
         row.updated_at = datetime.now(timezone.utc)
     await session.commit()
     return TargetConfig(url=url, schemas=schemas, revision=revision)
 
 
-async def clear_target_config(session: AsyncSession) -> None:
-    row = await session.get(TargetDatabaseConfig, 1)
+async def clear_user_target_config(session: AsyncSession, user_id: int) -> None:
+    row = await session.get(UserTargetDatabaseConfig, user_id)
     if row is not None:
         await session.delete(row)
         await session.commit()

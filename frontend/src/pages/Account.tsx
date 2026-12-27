@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { changePassword } from "../lib/api";
 import { useAuth } from "../hooks/useAuth";
 import { btnPrimary, ErrorNote, inputCls } from "../components/ui";
+import DatabaseTab from "../components/admin/DatabaseTab";
 
 export default function Account() {
   const user = useAuth((s) => s.user);
@@ -39,7 +40,7 @@ export default function Account() {
   }
 
   return (
-    <main className="mx-auto max-w-md space-y-4 py-6">
+    <main className="mx-auto max-w-3xl space-y-4 py-6">
       <div>
         <h1 className="text-lg font-semibold">Account</h1>
         <p className="text-sm text-slate-500">
@@ -73,6 +74,13 @@ export default function Account() {
           {busy ? "Changing…" : "Change password"}
         </button>
       </form>
+      <section className="space-y-3">
+        <div>
+          <h2 className="text-sm font-semibold">Your database</h2>
+          <p className="text-xs text-slate-500">Connect your account to a Postgres database.</p>
+        </div>
+        <DatabaseTab />
+      </section>
     </main>
   );
 }

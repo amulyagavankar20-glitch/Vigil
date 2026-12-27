@@ -180,7 +180,7 @@ def _fmt(x: float | None) -> str:
 
 def render_markdown(report: dict[str, Any]) -> str:
     s, meta = report["summary"], report["meta"]
-    lines = ["# SafeQuery eval report", ""]
+    lines = ["# Vigil eval report", ""]
     lines += [f"- model: `{meta.get('model', '?')}`  ·  mode: `{meta.get('mode', 'llm')}`  ·  run: {meta.get('started_at', '')}", ""]
     lines += ["| metric | value |", "|---|---|",
               f"| Execution accuracy | **{_fmt(s['execution_accuracy'])}** ({s['match_cases']} questions) |",

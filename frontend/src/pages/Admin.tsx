@@ -1,13 +1,11 @@
 import { useState } from "react";
 import AccessTab from "../components/admin/AccessTab";
 import AuditTab from "../components/admin/AuditTab";
-import DatabaseTab from "../components/admin/DatabaseTab";
 import UsersTab from "../components/admin/UsersTab";
 
 const TABS = [
   { id: "users", label: "Users", view: <UsersTab /> },
   { id: "access", label: "Role access", view: <AccessTab /> },
-  { id: "database", label: "Database", view: <DatabaseTab /> },
   { id: "audit", label: "Audit log", view: <AuditTab /> },
 ] as const;
 

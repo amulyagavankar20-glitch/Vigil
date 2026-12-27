@@ -12,7 +12,7 @@ from sqlalchemy.pool import NullPool
 from app.core.config import Settings
 from app.services.thread_lock import advisory_key
 
-SETUP_LOCK_NAME = "safequery:checkpointer-setup"
+SETUP_LOCK_NAME = "vigil:checkpointer-setup"
 
 
 def _psycopg_url(url: str) -> str:

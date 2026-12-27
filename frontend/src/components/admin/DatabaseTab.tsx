@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
-  adminDatabase, adminResetDatabase, adminSaveDatabase, adminTestDatabase,
+  userDatabase, userResetDatabase, userSaveDatabase, userTestDatabase,
   type DatabaseConfig, type DatabaseInput, type DatabaseProbe,
 } from "../../lib/api";
 import { useAsync } from "../../hooks/useAsync";
@@ -14,11 +14,12 @@ function toForm(c: DatabaseConfig): DatabaseInput {
     username: c.username ?? "",
     password: "",
     schemas: c.schemas.join(", "),
+    ssl_mode: c.ssl_mode,
   };
 }
 
 export default function DatabaseTab() {
-  const cfg = useAsync(adminDatabase, []);
+  const cfg = useAsync(userDatabase, []);
   const [form, setForm] = useState<DatabaseInput | null>(null);
   const [probe, setProbe] = useState<DatabaseProbe | null>(null);
   const [busy, setBusy] = useState<"test" | "save" | "reset" | null>(null);
@@ -42,7 +43,7 @@ export default function DatabaseTab() {
     setNotice(null);
     setProbe(null);
     try {
-      setProbe(await adminTestDatabase(form));
+      setProbe(await userTestDatabase(form));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not test the connection");
     } finally {
@@ -57,7 +58,7 @@ export default function DatabaseTab() {
     setError(null);
     setNotice(null);
     try {
-      cfg.setData(await adminSaveDatabase(form));
+      cfg.setData(await userSaveDatabase(form));
       setProbe(null);
       setNotice("Saved. Every worker applies it on its next request.");
     } catch (e) {
@@ -74,7 +75,7 @@ export default function DatabaseTab() {
     setNotice(null);
     setProbe(null);
     try {
-      cfg.setData(await adminResetDatabase());
+      cfg.setData(await userResetDatabase());
       setNotice("Reset. Workers fall back to the environment URL on their next request.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not reset");
@@ -90,14 +91,14 @@ export default function DatabaseTab() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-slate-600 dark:text-slate-400">
-        Point SafeQuery at a Postgres database. It connects with the read-only role you provide and
+        Point your account at a Postgres database. It connects with the read-only role you provide and
         re-checks that the role cannot write before saving. Table grants still decide what each user
         can query.
       </p>
 
       <div className="rounded-lg border border-slate-200 bg-white p-4 text-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge tone={saved ? "green" : "slate"}>{saved ? "Saved configuration" : "Environment default"}</Badge>
+          <Badge tone={saved ? "green" : "slate"}>{saved ? "Your saved configuration" : "Deployment default"}</Badge>
           <span className="font-medium">
             {cfg.data.username ?? "—"}@{cfg.data.host ?? "—"}:{cfg.data.port ?? "—"}/{cfg.data.database ?? "—"}
           </span>
@@ -109,7 +110,6 @@ export default function DatabaseTab() {
         <div className="mt-1 text-xs text-slate-500">
           Revision {cfg.data.revision.slice(0, 12)}
           {cfg.data.updated_at && ` · updated ${fmtTime(cfg.data.updated_at)}`}
-          {cfg.data.updated_by && ` by ${cfg.data.updated_by}`}
         </div>
       </div>
 
@@ -131,12 +131,12 @@ export default function DatabaseTab() {
           <label className="space-y-1 text-sm">
             <span>Database</span>
             <input className={`${inputCls} w-full`} value={form.database} required
-              onChange={(e) => field("database", e.target.value)} placeholder="safequery" />
+              onChange={(e) => field("database", e.target.value)} placeholder="vigil" />
           </label>
           <label className="space-y-1 text-sm">
             <span>Read-only username</span>
             <input className={`${inputCls} w-full`} value={form.username} required autoComplete="off"
-              onChange={(e) => field("username", e.target.value)} placeholder="safequery_ro" />
+              onChange={(e) => field("username", e.target.value)} placeholder="vigil_ro" />
           </label>
           <label className="space-y-1 text-sm">
             <span>Password</span>
@@ -148,6 +148,15 @@ export default function DatabaseTab() {
             <span>Schemas (comma-separated)</span>
             <input className={`${inputCls} w-full`} value={form.schemas} required
               onChange={(e) => field("schemas", e.target.value)} placeholder="analytics" />
+          </label>
+          <label className="space-y-1 text-sm">
+            <span>Database TLS</span>
+            <select className={`${inputCls} w-full`} value={form.ssl_mode}
+              onChange={(e) => field("ssl_mode", e.target.value as DatabaseInput["ssl_mode"])}>
+              <option value="prefer">Prefer TLS (recommended)</option>
+              <option value="require">Require TLS</option>
+              <option value="disable">Disable TLS (local only)</option>
+            </select>
           </label>
         </div>
 

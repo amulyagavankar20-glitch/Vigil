@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Navigate, useNavigate } from "react-router-dom";
+import { btnPrimary, inputCls } from "../components/ui";
 import { useAuth } from "../hooks/useAuth";
 
 export default function Login() {
@@ -26,29 +27,43 @@ export default function Login() {
     }
   }
 
-  const input =
-    "w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-slate-500 dark:border-slate-700 dark:bg-slate-900";
-
   return (
-    <div className="flex min-h-screen items-center justify-center p-4">
-      <form onSubmit={onSubmit} className="w-full max-w-sm space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div>
-          <h1 className="text-xl font-semibold">SafeQuery</h1>
-          <p className="text-sm text-slate-500">Sign in to query your data.</p>
-        </div>
-        <label className="block space-y-1 text-sm">
-          <span>Email</span>
-          <input className={input} type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
-        </label>
-        <label className="block space-y-1 text-sm">
-          <span>Password</span>
-          <input className={input} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-        </label>
-        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-        <button disabled={busy} className="w-full rounded-md bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-60 dark:bg-slate-100 dark:text-slate-900">
-          {busy ? "Signing in…" : "Sign in"}
-        </button>
-      </form>
+    <div className="flex min-h-screen items-center justify-center px-4 py-10">
+      <div className="grid w-full max-w-5xl overflow-hidden rounded-[2rem] border border-white/80 bg-white/70 shadow-[0_30px_90px_rgba(26,56,62,.12)] backdrop-blur-xl dark:border-slate-800 dark:bg-slate-900/70 lg:grid-cols-[1fr_.9fr]">
+        <aside className="relative hidden min-h-[560px] overflow-hidden bg-[#343b28] p-10 text-white lg:flex lg:flex-col lg:justify-between">
+          <div className="absolute -right-20 -top-14 h-72 w-72 rounded-full bg-moss-500/45 blur-2xl" />
+          <div className="absolute -bottom-24 -left-20 h-80 w-80 rounded-full bg-plum-500/35 blur-3xl" />
+          <div className="relative flex items-center gap-3 text-lg font-bold">
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-white/15">S</span> Vigil
+          </div>
+          <div className="relative max-w-md">
+            <p className="mb-4 text-xs font-bold tracking-[.2em] text-[#e6c77b]">ASK · REVIEW · UNDERSTAND</p>
+            <h1 className="text-4xl font-semibold leading-tight tracking-tight">Your data has a story. Start with a question.</h1>
+            <p className="mt-5 text-sm leading-6 text-white/70">Explore your database in plain English, with access controls and human review before SQL runs.</p>
+          </div>
+          <div className="relative flex items-center gap-2 text-xs text-white/60"><span className="h-2 w-2 rounded-full bg-[#df7859]" /> Read-only by design</div>
+        </aside>
+        <form onSubmit={onSubmit} className="mx-auto flex w-full max-w-md flex-col justify-center space-y-5 p-7 sm:p-10 lg:max-w-none">
+          <div>
+            <span className="mb-4 grid h-10 w-10 place-items-center rounded-2xl bg-moss-100 text-lg text-moss-700 dark:bg-moss-900/60 dark:text-moss-100 lg:hidden">S</span>
+            <h2 className="text-2xl font-semibold tracking-tight">Welcome back</h2>
+            <p className="mt-1 text-sm text-slate-500">Sign in to continue to your data workspace.</p>
+          </div>
+          <label className="block space-y-1.5 text-sm font-medium">
+            <span>Email</span>
+            <input className={`${inputCls} w-full`} type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required />
+          </label>
+          <label className="block space-y-1.5 text-sm font-medium">
+            <span>Password</span>
+            <input className={`${inputCls} w-full`} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
+          </label>
+          {error && <p role="alert" className="rounded-xl border border-clay-100 bg-clay-100/70 px-3 py-2 text-sm text-clay-700">{error}</p>}
+          <button disabled={busy} className={`${btnPrimary} w-full justify-center py-2.5`}>
+            {busy ? "Signing in…" : "Sign in"}
+          </button>
+          <p className="text-center text-xs text-slate-400">Your connection is protected by Vigil access controls.</p>
+        </form>
+      </div>
     </div>
   );
 }

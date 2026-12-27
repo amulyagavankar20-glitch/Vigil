@@ -1,340 +1,548 @@
-# SafeQuery Agent
+# Vigil Agent
 
-Text-to-SQL with **table-level RBAC**, **human-in-the-loop approval** and a **read-only executor**.
-Ask a question in plain English, inspect the generated SQL, then approve, edit or reject it before
-anything runs.
+Vigil is a self-hostable, review-first natural-language interface for PostgreSQL. A user asks a
+question, the agent drafts one SQL query using only the schema allowed for that user's role, and a
+deterministic validator checks the query before it can reach a read-only executor. By default, the
+user reviews and approves the validated SQL before it runs.
 
-Stack: React + Vite + TypeScript + Tailwind · FastAPI · LangGraph · PostgreSQL · Chroma (schema
-retrieval only) · sqlglot · Groq-hosted `gpt-oss` (or an offline oracle for demos).
+Vigil is built for teams that want the convenience of text-to-SQL while keeping authorization,
+query validation, approval, execution limits, and audit records in the application they operate.
 
-- **Architecture:** [`docs/architecture.md`](docs/architecture.md)
-- **Demo video script:** [`docs/demo-script.md`](docs/demo-script.md)
-- **Production checklist:** [`PRODUCTION_CHECKLIST.md`](PRODUCTION_CHECKLIST.md)
-- **Remaining work:** [`REMAINING.md`](REMAINING.md)
+## Product capabilities
 
----
+- Natural-language to PostgreSQL SELECT queries using LangGraph and Groq-hosted `gpt-oss`.
+- Schema retrieval filtered by role grants before schema details are sent to the SQL model.
+- SQL validation with sqlglot, table allow-lists, function and construct restrictions, and a forced
+  row limit.
+- Human approval, rejection, or SQL editing before execution. Edited SQL is revalidated.
+- A read-only executor with a read-only transaction, statement timeout, and bounded result fetch.
+- Persistent query history, approval checkpoints, security audit events, and reconnectable SSE.
+- Per-account PostgreSQL target connections, read-only role checks, and encrypted saved URLs.
+- Results tables and interactive bar, line, and scatter charts with series toggles and range brushing.
+- Admin pages for accounts, role grants, and audit history; self-service account and database settings.
+- Local demo mode using the deterministic oracle provider without a Groq key.
 
-## What it does
+## Architecture
 
-- **Natural language → one SQL query.** A LangGraph agent retrieves only the schema the user's role
-  can access, generates SQL, validates it, and pauses for approval.
-- **Review before running.** The approval card shows the SQL, tables used, and a deterministic risk
-  score. `approve` runs the server-held SQL; `edit` is re-validated; `reject` ends the run.
-- **Table-level RBAC.** Roles map to `(schema, table)` grants. The model never sees ungranted
-  tables, and the validator enforces the same grants again before execution.
-- **Defence in depth.** A sqlglot guard rejects writes/DDL/multi-statement/unsafe functions, and the
-  executor connects as a read-only Postgres role with a timeout and row cap.
-- **Auditable.** Logins, queries, approvals, edits, rejections, failures, admin changes and
-  cross-user thread probes are recorded.
-- **Persistent approvals.** Paused threads live in the LangGraph checkpointer, so an approval can
-  wait hours and survive a restart.
-- **History, admin and dark mode.** Reopen a past result or a pending approval; manage users, role
-  grants and the audit log.
-- **Configure the target database in the UI.** Admin → Database saves a Postgres connection, tests it,
-  verifies the role is read-only, and every worker applies it on its next request — no restart, no
-  `.env` edit.
-- **Self-service account security.** Change your own password from the Account page; logins, refresh
-  and query endpoints are rate-limited.
-- **Multi-worker safe.** Per-thread approvals are serialized with a Postgres advisory lock, so the
-  backend can run several uvicorn workers without double-resuming a paused thread.
+### Architecture diagram
 
----
+The application database stores Vigil users, roles, grants, history, audit records, saved target
+connection settings, and LangGraph checkpoints. The target database holds the data being queried. In
+the bundled Compose demo, these are separate PostgreSQL roles and schemas in one PostgreSQL
+instance. In a deployed setup, a user's target database can be an external PostgreSQL server that
+the backend can reach over the network.
 
-## Quick start (Docker)
+```mermaid
+flowchart LR
+    subgraph Client[User browser]
+        UI[React and TypeScript UI<br/>Ask, approval, results, admin]
+        SSE[Fetch based SSE client]
+    end
 
-```bash
-cp .env.example .env
-# set a strong JWT_SECRET (>=32 chars; required — process refuses to start otherwise), then either:
-#   GROQ_API_KEY=...            (real model), or
-#   LLM_PROVIDER=oracle         (no key; answers the sample questions only)
-docker compose up --build -d
-docker compose ps               # postgres + backend healthy, frontend up
+    subgraph Edge[Deployment edge]
+        NGINX[nginx static frontend<br/>same origin API proxy]
+        TLS[TLS terminator<br/>load balancer or reverse proxy]
+    end
+
+    subgraph API[FastAPI backend]
+        AUTH[Authentication and JWT]
+        RBAC[Current user and table grants]
+        ROUTES[API routes<br/>query, stream, resume, admin]
+        CFG[Per account target config<br/>encrypted URL and revision]
+        SERVICE[AgentService for effective target]
+        GRAPH[LangGraph query workflow]
+        RETRIEVE[Schema introspection and retrieval]
+        VALIDATE[sqlglot validator and risk score]
+        GATE[Approval interrupt]
+        EXEC[SafeExecutor]
+        LOCK[Per thread lock<br/>PostgreSQL advisory lock]
+    end
+
+    subgraph AppDB[Application PostgreSQL]
+        USERS[(Users, roles, grants)]
+        HISTORY[(History and audit logs)]
+        CHECKPOINT[(LangGraph checkpoints)]
+    end
+
+    subgraph Targets[Target PostgreSQL database]
+        DATA[(Customer data schemas)]
+        RO[Dedicated read only login]
+    end
+
+    LLM[Groq model or local oracle]
+    CHROMA[In process Chroma schema index]
+
+    UI --> TLS --> NGINX
+    NGINX --> ROUTES
+    NGINX --> AUTH
+    SSE --> TLS
+    AUTH --> USERS
+    ROUTES --> RBAC
+    ROUTES --> HISTORY
+    RBAC --> SERVICE
+    SERVICE --> CFG
+    CFG --> USERS
+    SERVICE --> GRAPH
+    SERVICE --> LOCK
+    GRAPH --> RETRIEVE --> CHROMA
+    RETRIEVE -->|allowed table and column context| LLM
+    GRAPH --> VALIDATE --> GATE
+    GATE -->|checkpoint and wait| CHECKPOINT
+    GATE -->|approved server held SQL| EXEC
+    EXEC --> RO --> DATA
+    GRAPH -->|state and pending approval| CHECKPOINT
+    GRAPH -->|optional bounded result sample for insight| LLM
 ```
 
-- Frontend: <http://localhost:5173>
-- API docs: <http://localhost:8000/docs>
-- Health: <http://localhost:8000/health>
+### Request lifecycle
 
-Seeded accounts:
+1. The browser submits a question to `POST /query`. The API creates a user-owned thread identifier
+   and records the submitted question.
+2. The browser opens `GET /stream/{thread_id}`. The API verifies ownership and starts or resumes the
+   graph for the caller's effective target database.
+3. Schema retrieval introspects the target database and searches relevant table descriptions. It
+   filters candidate tables against the caller's grants before constructing model context.
+4. The configured LLM returns a SQL candidate. The SQL validator parses and rewrites it, rejects
+   disallowed constructs and tables, and enforces the configured row cap.
+5. The graph pauses at the approval gate by default. The checkpoint is persisted so the browser can
+   reconnect and the user can approve later, including after a backend restart.
+6. `POST /resume` carries `approve`, `reject`, or `edit`. Approval executes the server-held
+   validated SQL. Client SQL is ignored for approval. Edited SQL is validated directly and does not
+   enter the automatic repair loop.
+7. Before execution, the backend reloads grants supplied for resume and validates the SQL again.
+   The result is bounded, checked for simple anomalies, saved with the graph checkpoint, and sent to
+   the UI. Chart suggestions are deterministic; a short optional insight may be generated by the
+   configured LLM.
 
-| Role | Email | Password |
-|---|---|---|
-| Admin | `admin@safequery.dev` | `admin123` |
-| Analyst | `analyst@safequery.dev` | `analyst123` |
-| Viewer | `viewer@safequery.dev` | `viewer123` |
+The graph is:
 
-Demo users exist only when `SEED_DEMO_USERS=true` (default in `.env.example` is `false`). Change the
-admin password and use a unique `JWT_SECRET` before deploying anywhere.
-
-Sample `analytics` data and the `safequery_ro` role are created by `db/init/*.sql` on the **first**
-Postgres start. If you already have a `pgdata` volume, run `docker compose down -v` once to
-re-initialise (this deletes app data, history and checkpoints too).
-
-> The backend can run several uvicorn workers: set `WEB_CONCURRENCY` (default `1`). Approvals are
-> serialized with a Postgres advisory lock, so a paused thread cannot be resumed twice. Rate limits
-> are in-process, so each worker enforces its own budget.
-> See [`docs/architecture.md#6-concurrency-startup-and-multi-worker-safety`](docs/architecture.md#6-concurrency-startup-and-multi-worker-safety).
-
-### Production-style Compose
-
-```bash
-cp .env.example .env
-# JWT_SECRET, SEED_DEMO_USERS=false, CORS_ORIGINS=https://your.domain, GROQ_API_KEY=...
-docker compose -f docker-compose.prod.yml up --build -d
+```text
+schema_retriever -> sql_generator -> safety_validator -> hitl_gate
+                                                       -> sandboxed_executor
+                                                       -> result_sanity
+                                                       -> insight_chart
 ```
 
-- UI on port **8080** (nginx static build; API proxied same-origin).
-- Full checklist: [`PRODUCTION_CHECKLIST.md`](PRODUCTION_CHECKLIST.md).
+Validation and execution errors can use a bounded repair loop. A repaired query must pass
+validation and is presented for approval again. The repair count is controlled by `MAX_REPAIRS`.
 
----
+### Application and target database boundaries
 
-## Demo without an API key
+- `DATABASE_URL` is the Vigil application database and LangGraph checkpointer.
+- `TARGET_DATABASE_URL` is the target default for accounts without a saved connection.
+- A saved connection in `user_target_database_config` overrides the default for that account only.
+- Per-account target database configuration does not yet provide organization-level tenancy.
+  Accounts in the same company do not share a saved connection automatically, and role definitions
+  and grants remain global.
+- The backend, not the browser, connects to the target PostgreSQL server. Customer database DNS,
+  firewall, TLS, and routing must allow connections from the backend deployment.
 
-Set these in `.env` and restart the backend:
+## SQL sandbox and execution security
+
+This section describes the sandbox boundary separately because it is the core safety mechanism.
+Here, “sandbox” means a constrained SQL language plus restricted database credentials and
+transactions. It is **not** an operating-system container or process sandbox. Vigil does not run
+model-generated code or give the model a database tool or credential.
+
+```mermaid
+flowchart TD
+    Q[User question] --> GR[Resolve caller grants]
+    GR --> SC[Retrieve only granted tables and columns]
+    SC --> PROMPT[Send question and filtered schema to SQL model]
+    PROMPT --> CAND[SQL candidate]
+    CAND --> PARSE[Parse as PostgreSQL with sqlglot]
+    PARSE --> CHECK{One allowed query?<br/>tables allowed?<br/>functions allowed?}
+    CHECK -->|No| REPAIR[Bounded automatic repair]
+    REPAIR --> PARSE
+    CHECK -->|Yes| CAP[Qualify tables and apply row cap]
+    CAP --> REVIEW[Human reviews server held SQL]
+    REVIEW -->|Reject| STOP[No execution]
+    REVIEW -->|Edit| EDIT[Validate edited SQL directly]
+    EDIT --> CHECK
+    REVIEW -->|Approve| AGAIN[Recheck current grants and validate again]
+    AGAIN --> TX[Read only database transaction]
+    TX --> LIMIT[Statement timeout and bounded fetch]
+    LIMIT --> RESULT[Result, sanity warnings, table, chart]
+```
+
+### What the validator enforces
+
+`backend/app/tools/safe_sql.py` uses sqlglot to parse SQL with the PostgreSQL dialect. It:
+
+- Accepts exactly one query expression (`SELECT` or a query using CTEs).
+- Rejects write, DDL, transaction, session-control, file, attachment, and locking constructs.
+- Rejects selected server, large-object, network, sleep, and session-inspection functions.
+- Rejects table-valued functions and cross-database references.
+- Checks every referenced table against `(schema, table)` grants, including CTE-aware table checks.
+- Adds the configured default schema to unqualified table names.
+- Replaces a missing, non-literal, or over-cap `LIMIT` with `MAX_ROWS + 1` so truncation can be
+  detected.
+
+The validator is an application-layer guard, not the only protection. Immediately before running,
+`SafeExecutor` opens a transaction, sets PostgreSQL transaction read-only, applies
+`STATEMENT_TIMEOUT_MS`, executes the validated statement, and fetches at most `MAX_ROWS + 1` rows.
+It returns at most `MAX_ROWS` rows and marks results that were truncated. The target login is also
+verified not to have superuser, role/database creation, bypass-RLS, schema-create, or table-write
+privileges when a user saves a connection.
+
+The SQL approval card includes the validated SQL, tables used, and a deterministic heuristic risk
+score. The risk score informs review; it does not replace validation or database permissions.
+
+### Data sent to the model
+
+- SQL generation receives the user's question and the retrieved, grant-filtered table names,
+  columns, types, comments, and key relationships. It does not receive database credentials.
+- After execution, if `INSIGHT_ENABLED=true`, the insight call receives the question, column names,
+  and the first `INSIGHT_ROWS` rows from the result. Set `INSIGHT_ENABLED=false` to disable this
+  result-sample call.
+- The selected provider is controlled by `LLM_PROVIDER`. `oracle` is local and keyless; `groq`
+  sends model requests to the configured Groq API.
+
+The schema index contains introspected schema descriptions, not customer row data. Chroma is
+in-process by default; set `CHROMA_DIR` to persist its local index across backend restarts. Each
+account's agent uses that account's target connection when building or refreshing the schema
+context.
+
+## Per-account PostgreSQL connections
+
+Users can open **Account → Your database** and configure a PostgreSQL host, port, database,
+read-only username/password, schema list, and TLS preference. The flow is:
+
+1. **Test connection** connects and reports PostgreSQL version, visible tables, and write privilege
+   checks without saving anything.
+2. **Save & apply** repeats the checks and stores the target URL encrypted in the application DB.
+   Saved credentials are encrypted with a key derived from `JWT_SECRET`.
+3. Each worker compares the account's revision with its live agent. The next request for that
+   account rebuilds the agent against the saved target; other accounts retain their own target.
+4. **Reset to deployment default** removes the saved row for the current account.
+
+Changing `JWT_SECRET` also changes the derived encryption key. Keep the secret stable across
+restarts and deploys. After a rotation, users whose saved URLs can no longer be decrypted need to
+enter their database credentials again.
+
+Only PostgreSQL is supported as a target. `localhost` means the backend container or host itself;
+it does not refer to the user's browser machine. For a database running on the Docker host,
+`host.docker.internal` may be the correct host from the container. Hosted databases generally need
+an IP allowlist, private route, VPN, or other network path from the backend.
+
+Because authenticated users can submit target hostnames, a public deployment should restrict
+backend outbound traffic to approved customer database networks. Otherwise the connection test can
+be abused to probe reachable PostgreSQL endpoints. See the production checklist for deployment
+operations.
+
+## Deploy with Docker Compose
+
+The production Compose file builds a static frontend served by nginx, keeps the API and PostgreSQL
+on the private Compose network, runs Alembic migrations when the backend starts, and publishes only
+the frontend port by default. HTTPS termination is expected at a load balancer or reverse proxy in
+front of nginx.
+
+### 1. Prepare the host
+
+- Install Docker Engine or Docker Desktop with the Compose v2 plugin.
+- Use a host with persistent disk for the Compose PostgreSQL volume.
+- Point your deployment hostname at the host or load balancer.
+- Plan TLS termination and backend-to-customer-PostgreSQL network access before onboarding users.
+
+### 2. Configure deployment secrets
+
+Start from the example and edit the root `.env` file. Do not commit it:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Set at least:
 
 ```dotenv
-LLM_PROVIDER=oracle
-EMBEDDINGS=hash
+POSTGRES_PASSWORD=<unique-app-database-password>
+JWT_SECRET=<at-least-32-random-characters>
+SEED_DEMO_USERS=false
+SEED_ADMIN_EMAIL=admin@your-domain.example
+SEED_ADMIN_PASSWORD=<unique-bootstrap-admin-password>
+CORS_ORIGINS=https://vigil.example.com
+LLM_PROVIDER=groq
+GROQ_API_KEY=<your-groq-api-key>
 ```
 
-`oracle` is a demo harness, not a model. It answers the exact golden-set questions in
-`backend/evals/golden.json` (case-insensitive) and refuses everything else. Good first questions:
+`JWT_SECRET` must be at least 32 characters; startup rejects the built-in development secret and
+short values. Replace the example placeholder with a randomly generated value because the startup
+check does not measure entropy. Treat it as a long-lived secret because saved target database URLs
+depend on it. The seeded admin password is only applied when the account is first created; change it
+after first login. Demo analyst and viewer accounts are only created when `SEED_DEMO_USERS=true`.
+Use URL-safe characters in `POSTGRES_PASSWORD` with the current Compose URL interpolation. If you
+need punctuation that requires URL encoding, update the Compose connection URLs accordingly.
 
-```text
-How many customers are there?
-What is the total revenue for each product category?
-Show the 3 cheapest products with their prices, cheapest first.
-How many orders are there?
+For a keyless, constrained demo instead of Groq, set `LLM_PROVIDER=oracle` and
+`EMBEDDINGS=hash`. Oracle mode answers only questions in `backend/evals/golden.json`; it is not a
+general-purpose model.
+
+### 3. Build and start the production stack
+
+```powershell
+docker compose -f docker-compose.prod.yml up --build -d
+docker compose -f docker-compose.prod.yml ps
+docker compose -f docker-compose.prod.yml logs -f backend
 ```
 
-Expected numbers and a full recording script are in [`docs/demo-script.md`](docs/demo-script.md).
-For free-form questions, use a real `GROQ_API_KEY`.
+The default UI address is `http://localhost:8080`. In production, put TLS-enabled ingress in front
+of that port and expose the HTTPS hostname to users. The backend is not published on a host port in
+the production Compose file. PostgreSQL has no host port mapping there either.
 
----
+Health and docs while the API is reachable:
 
-## How a query runs
+- `GET /health` — application DB readiness check.
+- `/docs` — FastAPI OpenAPI docs when the backend is reachable through an approved route. The
+  production nginx proxy currently exposes only the API route prefixes and does not proxy `/docs`;
+  use an internal route or temporarily publish the backend port for operator access if needed.
 
-```text
-POST /query   {question, conversation_id?}            -> {thread_id}
-GET  /stream/{thread_id}   (SSE)                      -> step* , then interrupt (approval) or result
-POST /resume  {thread_id, action, sql?}  (SSE)        -> step* , then interrupt or result
-                                                          action: approve | reject | edit
+Useful operations:
+
+```powershell
+docker compose -f docker-compose.prod.yml logs -f backend
+docker compose -f docker-compose.prod.yml restart backend
+docker compose -f docker-compose.prod.yml down
 ```
 
-- `thread_id` is `<user_id>:<conversation>:<run>`. `/stream` and `/resume` verify the thread belongs
-  to the caller and return **404** otherwise (so ids cannot be probed); the attempt is audited.
-- `GET /stream` is idempotent: reconnecting replays the pending approval card or the finished
-  result without re-running anything.
-- `approve` executes the server-held, validated SQL — client SQL is ignored.
-- `edit` is re-validated against current grants and never sent to the LLM repair loop.
-- Grants are re-read at resume time, and the executor re-validates immediately before running.
-- Validator or DB errors go back to the LLM up to `MAX_REPAIRS` times; repaired SQL is shown for
-  approval again.
-- `HITL_MODE=always|risky|off` (`risky` pauses at `HITL_RISK_THRESHOLD`). SQL is limited to
-  `MAX_ROWS + 1` so truncation is detectable; the executor returns at most `MAX_ROWS`.
+`down` preserves the named database volume. `down -v` deletes it, including application users,
+history, audit data, and approval checkpoints. Files in `db/init/` are only run when the PostgreSQL
+data volume is first created. Alembic migrations run on backend startup.
 
-Graph: `schema_retriever → sql_generator → safety_validator → hitl_gate → sandboxed_executor →
-result_sanity → insight_chart`, with a bounded repair loop. Details and diagrams:
-[`docs/architecture.md`](docs/architecture.md).
+The Compose PostgreSQL database and role names are now `vigil` and `vigil_ro`. Existing volumes
+created with the previous names are not renamed by Compose, and initialization scripts do not rerun
+on an existing volume. Back up first and perform an explicit PostgreSQL role/database migration
+before starting the renamed stack against existing data. Existing user emails are stored as account
+data; changing the demo seed defaults does not rename accounts already in the application database.
 
----
+### 4. Connect a customer's PostgreSQL database
 
-## Safety model
+The backend must resolve and connect to the customer database hostname and port. Have the customer
+create a dedicated login with SELECT privileges for the schemas they want to expose. For example,
+run an equivalent of this as a PostgreSQL administrator, adapting the database, schema, and
+password:
 
-1. **Schema filtering.** Retrieval runs against only the tables the caller's grants allow. The model
-   never sees ungranted tables or the app's own `public` tables.
-2. **SQL validation.** `sqlglot` enforces one statement, `SELECT`/CTE only, no DML/DDL/`SELECT
-   INTO`/`FOR UPDATE`, a function denylist, a per-role table allow-list, schema-qualified tables and
-   a forced `LIMIT`.
-3. **Human approval.** By default every query pauses. Approve runs the server-held SQL; edit is
-   re-validated; reject executes nothing.
-4. **Read-only execution.** `SafeExecutor` connects as `safequery_ro`, opens a `READ ONLY`
-   transaction, sets `statement_timeout`, caps rows and uses a small pool. A connection saved from
-   Admin → Database is only accepted after the role is verified read-only.
-5. **Audit.** Every security-relevant action is written to `audit_logs` and visible in the admin UI.
+```sql
+CREATE ROLE vigil_reader LOGIN PASSWORD 'replace-with-a-secret';
+GRANT CONNECT ON DATABASE customer_db TO vigil_reader;
+GRANT USAGE ON SCHEMA analytics TO vigil_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA analytics TO vigil_reader;
+ALTER DEFAULT PRIVILEGES IN SCHEMA analytics
+  GRANT SELECT ON TABLES TO vigil_reader;
+```
 
-The validator is what enforces per-user table grants; the read-only role is a second layer, not a
-replacement. See [`backend/app/tools/safe_sql.py`](backend/app/tools/safe_sql.py).
+The role must not be a superuser and must not have write or schema-creation rights. Default
+privileges apply to objects created by the role that runs `ALTER DEFAULT PRIVILEGES`; repeat the
+configuration for the relevant object owners as needed. The app's connection probe rejects a role
+that can write to the selected schemas.
 
----
+Then the signed-in account opens **Account → Your database**, enters the reachable host, port,
+database, username, password, schema list, and TLS mode, clicks **Test connection**, and chooses
+**Save & apply** after read-only verification succeeds. For managed PostgreSQL, choose `require`
+when the service requires TLS. A blank password reuses the account's saved password; before the
+first save it can reuse the deployment default only when the form matches that exact default
+connection.
 
-## Roles and grants
+## Development and local demo
 
-| Role | Default access |
-|---|---|
-| `viewer` | `analytics.products`, `analytics.orders`, `analytics.order_items` (no customer PII) |
-| `analyst` | `analytics.*` |
-| `admin` | `analytics.*` + user, role and audit management |
+The regular Compose file is for local development. It runs PostgreSQL, the backend, and the Vite
+development server:
 
-Grants are `(schema, table)` rows; `table = "*"` means the whole schema, including future tables.
-Admins edit the matrix in **Admin → Role access**. Changes apply on each user's next request, and a
-query already paused for approval picks up the new grants when it resumes. The app's `public` tables
-are deliberately never granted.
+```powershell
+docker compose up --build -d
+docker compose ps
+```
 
----
+- UI: `http://localhost:5173`
+- API: `http://localhost:8000`
+- API docs: `http://localhost:8000/docs`
+- Health: `http://localhost:8000/health`
 
-## Target database (Admin → Database)
+The first PostgreSQL initialization creates the sample `analytics` schema and `vigil_ro`
+account. Demo users are available only if `SEED_DEMO_USERS=true`:
 
-`TARGET_DATABASE_URL` is the default. Admins can override it in **Admin → Database** with host, port,
-database, read-only username/password and schemas:
+| Role | Email | Password |
+| --- | --- | --- |
+| Admin | `admin@vigil.dev` | `admin123` (unless changed in the environment on first seed) |
+| Analyst | `analyst@vigil.dev` | `analyst123` |
+| Viewer | `viewer@vigil.dev` | `viewer123` |
 
-- **Test connection** connects, reports the server version and tables, and says whether the role is
-  read-only. It saves nothing.
-- **Save & apply** re-runs those checks, stores the connection and bumps a revision token. Each worker
-  compares that token with the one its live agent was built from and rebuilds on its next request, so
-  no restart is needed. In-flight streams keep the old connection for a short grace period.
-- **Reset to environment** deletes the saved row; workers fall back to `TARGET_DATABASE_URL` on their
-  next request.
+Use these only for local demos. Replace the seeded admin password and disable demo users for a
+deployment.
 
-Safeguards:
+### Run without Docker
 
-- A connection is refused unless the role is verified read-only: no
-  `SUPERUSER`/`CREATEDB`/`CREATEROLE`/`BYPASSRLS`, no `CREATE` on the target schemas, and no
-  `INSERT`/`UPDATE`/`DELETE`/`TRUNCATE` on their tables.
-- RBAC is unchanged. The saved connection only changes *where* the schema comes from; per-role table
-  grants still decide what each user can query.
-- The password is never returned by the API. Leave the field blank when saving or testing to reuse the
-  stored password (or the environment URL's password).
-- The URL, including the password, is stored in plaintext in the app DB (`target_database_config`).
-  The credential is intentionally read-only, but treat the app DB as sensitive. Keeping
-  `TARGET_DATABASE_URL` in the environment remains the alternative.
+The backend settings load `.env` from the process working directory. For a local backend process,
+put development settings in `backend/.env` or export variables before importing `app.*`. A
+reachable PostgreSQL target is required for normal startup; SQLite is useful for the test suite.
 
----
+Backend, from `backend/`:
 
-## Configuration
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+uvicorn app.main:app --reload
+```
 
-Settings come from `.env` (read from the process working directory) or environment variables.
+Frontend, from `frontend/` in another terminal:
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `DATABASE_URL` | Postgres localhost | App DB + LangGraph checkpointer. |
-| `TARGET_DATABASE_URL` | `safequery_ro` localhost | Target DB default; a saved Admin → Database config wins. |
-| `TARGET_SCHEMAS` | `analytics` | Comma-separated schemas to introspect. |
-| `DEFAULT_SCHEMA` | `analytics` | Schema used for unqualified table names. |
-| `JWT_SECRET` | (must set) | Signing secret; **≥32 random chars required** or the process exits. |
-| `ACCESS_TOKEN_MINUTES` / `REFRESH_TOKEN_DAYS` | 30 / 7 | Token lifetimes. |
-| `GROQ_API_KEY` | empty | Required when `LLM_PROVIDER=groq`. |
-| `LLM_PROVIDER` | `groq` | `groq` or `oracle` (offline demo). |
-| `LLM_MODEL` | `openai/gpt-oss-120b` | Groq model id. |
-| `EMBEDDINGS` | `default` | `default` (ONNX MiniLM) or `hash` (offline/test). |
-| `HITL_MODE` / `HITL_RISK_THRESHOLD` | `always` / `0.4` | Approval policy. |
-| `MAX_REPAIRS` | 2 | LLM repair attempts. |
-| `MAX_ROWS` / `STATEMENT_TIMEOUT_MS` | 500 / 10000 | Executor caps. |
-| `AUTO_CREATE_TABLES` | `true` | Dev/tests only; Docker sets `false` and Alembic owns the schema. |
-| `SEED_DEMO_USERS` | `false` | Create the analyst/viewer demo accounts. |
-| `WEB_CONCURRENCY` | `1` | uvicorn workers; `>1` is safe with Postgres advisory locks. |
-| `RATE_LIMIT_ENABLED` | `true` | Turn the in-process limiter on/off. |
-| `RATE_LIMIT_WINDOW_SECONDS` | `60` | Sliding window for all limits. |
-| `LOGIN_RATE_LIMIT` | `10` | Login attempts per IP per window. |
-| `REFRESH_RATE_LIMIT` | `60` | Token refreshes per IP per window. |
-| `QUERY_RATE_LIMIT` | `30` | Per user, per endpoint (`/query`, `/stream`, `/resume`) per window. |
-| `PASSWORD_RATE_LIMIT` | `5` | Password changes per user per window. |
+```powershell
+npm.cmd ci
+npm.cmd run dev
+```
 
----
+## API and streaming contract
 
-## Tests and evals
+The browser uses `fetch` with bearer tokens and parses Server-Sent Events itself so it can
+authenticate the stream. Login is form encoded (`username` and `password`). Main query endpoints:
 
-From `backend/`:
+| Method and path | Purpose |
+| --- | --- |
+| `POST /auth/login` | Form-encoded login; returns access and refresh tokens. |
+| `POST /auth/refresh` | Rotate the access/refresh token pair. |
+| `GET /auth/me` | Return current account, role, and allowed schemas. |
+| `POST /query` | Record a question and return a new `thread_id`. |
+| `GET /stream/{thread_id}` | Stream graph progress, approval interrupt, or final result. |
+| `POST /resume` | Resume a paused thread with `approve`, `reject`, or `edit`. |
+| `GET /schema` | Return tables and columns visible to the current role. |
+| `POST /schema/refresh` | Admin refresh of the current account's target schema index. |
+| `GET /database` | Return the caller's effective target connection metadata; never returns a password. |
+| `POST /database/test` | Probe a proposed PostgreSQL connection without saving. |
+| `PUT /database` | Verify and save the caller's target database connection. |
+| `DELETE /database` | Remove the caller's target override and return to deployment default. |
+| `/admin/*` | Account administration, role grants, audit history, and admin's own legacy database routes. |
+| `GET /health` | Check application database connectivity. |
 
-```bash
-pip install -r requirements.txt
-pytest                                   # SQLite + fake LLM; no Postgres or Groq key needed
+Thread identifiers are structured as `<user_id>:<conversation_id>:<run_id>`. Stream and resume
+operations check ownership and return 404 for missing or foreign threads. Reconnecting to a stream
+replays the persisted approval or result instead of starting a duplicate query.
+
+## Configuration reference
+
+Settings come from environment variables or `.env`. Compose overrides internal database URLs for
+its network.
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Vigil application DB and LangGraph checkpointer. |
+| `POSTGRES_PASSWORD` | Compose application PostgreSQL password. Set a unique value outside local demos. |
+| `TARGET_DATABASE_URL` | Deployment default target PostgreSQL connection. Per-account saved settings override it. |
+| `TARGET_SCHEMAS` / `DEFAULT_SCHEMA` | Comma-separated schemas to introspect and default schema for unqualified names. |
+| `JWT_SECRET` | Token signing and derived target-URL encryption key; at least 32 characters. |
+| `ACCESS_TOKEN_MINUTES` / `REFRESH_TOKEN_DAYS` | Access and refresh token lifetimes. |
+| `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD` | Initial admin account values on first seed only. |
+| `SEED_DEMO_USERS` | Seed analyst and viewer demo accounts. Keep false in deployments. |
+| `CORS_ORIGINS` | Comma-separated browser origins allowed by the API. |
+| `GROQ_API_KEY` | API key required when `LLM_PROVIDER=groq`. |
+| `LLM_PROVIDER` / `LLM_MODEL` | `groq` or keyless `oracle`; default model is `openai/gpt-oss-120b`. |
+| `LLM_TEMPERATURE` | Model sampling temperature. |
+| `EMBEDDINGS` / `CHROMA_DIR` | `default` or offline `hash` embeddings; optional persistent Chroma directory. |
+| `SCHEMA_TOP_K` | Maximum retrieved table documents when the caller can see more than this count. |
+| `HITL_MODE` / `HITL_RISK_THRESHOLD` | `always`, `risky`, or `off`; risk cutoff for `risky`. |
+| `MAX_REPAIRS` | Maximum automatic SQL repair attempts. |
+| `MAX_ROWS` / `STATEMENT_TIMEOUT_MS` | Result cap and PostgreSQL statement timeout. |
+| `INSIGHT_ENABLED` / `INSIGHT_ROWS` | Enable optional LLM insight and number of returned rows included in its prompt. |
+| `AUTO_CREATE_TABLES` | Development table creation; production Compose disables it and uses Alembic. |
+| `WEB_CONCURRENCY` | Uvicorn worker count. PostgreSQL advisory locks coordinate approvals; rate limits remain per worker. |
+| `RATE_LIMIT_ENABLED` | Enable the in-process rate limiter. |
+| `RATE_LIMIT_WINDOW_SECONDS` | Sliding window for rate limits. |
+| `LOGIN_RATE_LIMIT` / `REFRESH_RATE_LIMIT` | Per-IP authentication endpoint limits. |
+| `QUERY_RATE_LIMIT` | Per-user and endpoint limits for query, stream, and resume. |
+| `PASSWORD_RATE_LIMIT` | Per-user password-change limit. |
+| `FRONTEND_PORT` | Host port mapping for the production nginx container; defaults to `8080`. |
+
+## Operations and production boundaries
+
+The repository includes a production-oriented Compose stack, migrations, startup checks, read-only
+target validation, and deployment guidance. A deployment still needs operator-owned infrastructure
+and security controls:
+
+- Terminate HTTPS at a load balancer or reverse proxy. The Compose nginx container itself serves
+  HTTP.
+- Store `.env` or its values in a secrets manager. Never commit credentials or production secrets.
+- Use a strong `POSTGRES_PASSWORD`, `JWT_SECRET`, and bootstrap admin password.
+- Set `SEED_DEMO_USERS=false` and keep CORS restricted to the actual UI origin.
+- Restrict backend egress to approved target database endpoints and configure target TLS.
+- Back up the application PostgreSQL database and test restoration. It stores accounts, audit,
+  history, and LangGraph checkpoints.
+- Add shared rate limiting if running multiple workers; current rate limits are in-process and
+  apply independently per worker.
+- Monitor backend, nginx, PostgreSQL, and external target connectivity. The liveness endpoint checks
+  only the application database, not every user's target database.
+- Enforce resource limits and database connection budgets. Each worker manages the effective
+  `AgentService` instances for accounts with custom target connections.
+
+Known product boundaries:
+
+- Target connections are per account, not per organization. User accounts, roles, and role grants
+  are not a complete SaaS tenant or membership model.
+- PostgreSQL is the supported target database engine.
+- The approval and SQL sandbox controls reduce risk but do not prove that a generated query answers
+  the user's business question correctly.
+- The in-process rate limiter is not a cluster-wide limiter.
+- Password changes do not revoke already issued JWTs before expiry.
+- A full browser end-to-end suite and real-Groq evaluation are still outstanding; check
+  [`REMAINING.md`](REMAINING.md) before making verification claims.
+
+See [`PRODUCTION_CHECKLIST.md`](PRODUCTION_CHECKLIST.md) for the operator checklist and
+[`docs/architecture.md`](docs/architecture.md) for deeper sequence, concurrency, data-model, and
+security details.
+
+## Verification, tests, and evaluation
+
+The backend unit and API suite runs from `backend/` using SQLite and fake LLM implementations:
+
+```powershell
+python -m pip install -r requirements.txt
+pytest
 pytest tests/test_agent.py::test_pauses_for_approval_then_runs_on_approve
 ```
 
-Postgres integration tests (read-only role, timeout, checkpointer, golden set):
+PostgreSQL integration tests need the sample Compose database and `SQ_TEST_PG`:
 
-```bash
-SQ_TEST_PG=localhost:5432 pytest tests/integration/test_postgres.py
+```powershell
+$env:SQ_TEST_PG = 'localhost:5432'
+pytest tests/integration/test_postgres.py
 ```
 
-Evals (30 golden questions + 10 adversarial cases):
+The deterministic oracle evaluation needs the sample target database. A normal eval uses Groq and
+the configured API key:
 
-```bash
-python -m evals.run --oracle                 # keyless, needs the sample target DB
-python -m evals.run                          # real Groq run
+```powershell
+python -m evals.run --oracle
+python -m evals.run
 python -m evals.run --ids g01 --tags join --limit 5 --fail-under 0.9
 ```
 
-Reports land in `backend/evals/reports/`. The oracle run is a pipeline check, not an LLM quality
-measurement.
+Evaluation reports are written under `backend/evals/reports/`. Oracle mode verifies the pipeline
+against known cases; it is not a measure of free-form model quality. The frontend check is:
 
-`tests/test_database_config.py` covers connection parsing, admin-only access, read-only rejection,
-save/reset and the revision-based per-worker reload.
-
-Frontend check (there is no lint or test script):
-
-```bash
-cd frontend && npm install && npm run build   # tsc -b && vite build
-```
-
-In Docker, run the same commands with `docker compose exec -T backend …` /
-`docker compose exec -T frontend npm run build`.
-
----
-
-## Local dev (no Docker)
-
-```bash
-# backend — needs a reachable DATABASE_URL (Postgres, or sqlite+aiosqlite:///./dev.db)
-cd backend
-pip install -r requirements.txt
-uvicorn app.main:app --reload
-
-# frontend
+```powershell
 cd frontend
-npm install
-npm run dev
+npm.cmd ci
+npm.cmd run build
 ```
 
-Notes:
+There is no configured CI workflow, browser end-to-end suite, or lint script at this time.
 
-- Settings read `.env` from the process CWD. The root `.env` is used by Compose; for local
-  `cd backend && uvicorn`, copy it to `backend/.env` or export the variables.
-- `get_settings()` is cached and the engine is built at import time, so set env vars before importing
-  `app.*`.
-- Use `EMBEDDINGS=hash` offline; the default downloads Chroma's ONNX MiniLM on first use.
-- New target tables need `POST /schema/refresh` (admin) or a restart. A connection saved in
-  Admin → Database applies on each worker's next request.
-
----
-
-## Project layout
+## Repository map
 
 ```text
-backend/app/api/          auth, query/stream/resume, history, admin
-backend/app/graph/        LangGraph nodes, prompts, checkpointer, LLM factory
-backend/app/tools/        SafeSQL validator/executor, schema retrieval, risk, charts
-backend/app/services/     AgentService singleton, streaming, audit, per-thread locks
-backend/app/core/         config, security, RBAC, rate limiter
-backend/app/db/           models, seed, session
-backend/evals/            golden set, runner, oracle, reports
-backend/tests/            unit/API tests + Postgres integration tests
-frontend/src/pages/       Ask, History, Admin, Account, Login
-frontend/src/components/  chat, approval card, results, chart, schema browser, admin tabs
-frontend/src/lib/api.ts   the single HTTP/SSE client and shared types
-db/init/                  first-start SQL: analytics data + read-only role
-docs/                     architecture and demo script
-PRODUCTION_CHECKLIST.md   deploy checklist
-docker-compose.prod.yml   nginx static frontend + internal API
+backend/app/api/          authentication, database connections, query streams, history, admin
+backend/app/graph/        LangGraph workflow, prompts, checkpointer, model provider
+backend/app/tools/        SQL validator/executor, schema retrieval, risk scoring, charts
+backend/app/services/     per-account agent services, audit, locks, target config
+backend/app/core/         settings, security, RBAC, rate limiting
+backend/app/db/           models, migrations support, seed, sessions
+backend/alembic/          production schema migrations
+backend/evals/            golden cases, oracle, evaluation runner and reports
+backend/tests/            backend unit, API, and PostgreSQL integration tests
+frontend/src/pages/       Ask, History, Admin, Account, and Login
+frontend/src/components/  approval, chat, charts, schema browser, result table, admin UI
+frontend/src/lib/api.ts   shared HTTP/SSE client and frontend API types
+db/init/                  first-volume PostgreSQL role and sample data initialization
+docs/architecture.md      detailed component, sequence, concurrency, and security reference
+docs/demo-script.md       deterministic local demo walkthrough
+PRODUCTION_CHECKLIST.md   deployment operations checklist
+docker-compose.prod.yml   production-oriented nginx, backend, and private PostgreSQL stack
 ```
-
----
-
-## Before deploying
-
-Follow [`PRODUCTION_CHECKLIST.md`](PRODUCTION_CHECKLIST.md). Highlights:
-
-- Rate limits are **per worker**. With `WEB_CONCURRENCY > 1`, either accept N× the configured
-  budget or front the API with a shared limiter.
-- Approvals are safe across workers via a Postgres advisory lock. SQLite/dev keeps the in-process
-  fallback, so a multi-worker SQLite deployment is still unsupported.
-- `JWT_SECRET` must be ≥32 characters or the backend **refuses to start**. Turn off `SEED_DEMO_USERS`
-  and change the admin password (Account page).
-- Password changes keep existing JWTs valid until they expire; there is no token revocation list.
-- A saved target connection is stored in plaintext in the app DB. Prefer `TARGET_DATABASE_URL` in
-  the environment / secrets manager.
-- Use `docker compose -f docker-compose.prod.yml` (nginx + static build) or your own reverse proxy.
-  Do not run the Vite dev server in production.
-- Browser end-to-end tests and a real-Groq eval run are still outstanding — see
-  [`REMAINING.md`](REMAINING.md).

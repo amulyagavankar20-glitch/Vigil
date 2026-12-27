@@ -7,7 +7,7 @@ from app.core.rate_limit import SlidingWindowLimiter, reset
 from app.db.models import AuditLog
 from app.db.session import SessionLocal
 
-ADMIN = {"username": "admin@safequery.dev", "password": "admin123"}
+ADMIN = {"username": "admin@vigil.dev", "password": "admin123"}
 
 
 async def _login(client, creds=ADMIN):

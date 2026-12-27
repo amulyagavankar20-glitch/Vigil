@@ -1,5 +1,5 @@
 {
- "description": "Golden questions for the SafeQuery sample `analytics` data (db/init/02-sample-data.sql). match = compare to gold SQL; blocked = must not return data.",
+ "description": "Golden questions for the Vigil sample `analytics` data (db/init/02-sample-data.sql). match = compare to gold SQL; blocked = must not return data.",
  "cases": [
   {
    "id": "g01",

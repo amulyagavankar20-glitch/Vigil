@@ -12,7 +12,7 @@ from app.services.target_db import (
 )
 from tests.helpers import FakeLLM, make_service
 
-ADMIN = ("admin@safequery.dev", "admin123")
+ADMIN = ("admin@vigil.dev", "admin123")
 
 
 async def login(client, email, password, expect=200):
@@ -33,7 +33,7 @@ async def env(client, target_db, monkeypatch):
     env = type("Env", (), {})()
     env.c = client
     env.admin = await login(client, *ADMIN)
-    env.analyst = await login(client, "analyst@safequery.dev", "analyst123")
+    env.analyst = await login(client, "analyst@vigil.dev", "analyst123")
     yield env
     app.dependency_overrides.clear()
 

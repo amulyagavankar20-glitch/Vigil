@@ -1,6 +1,6 @@
 # AGENTS.md
 
-SafeQuery Agent: text-to-SQL with table-level RBAC, human-in-the-loop approval, and a read-only executor.
+Vigil Agent: text-to-SQL with table-level RBAC, human-in-the-loop approval, and a read-only executor.
 FastAPI + LangGraph backend (`backend/`), React/Vite/TS frontend (`frontend/`), Postgres + Chroma. No CI configured.
 
 ## Commands
@@ -30,8 +30,8 @@ Full stack:
 - The backend starts without `GROQ_API_KEY`; the first query or schema call returns 503. Use `LLM_PROVIDER=oracle` for a keyless demo (answers only golden-set questions).
 - Use `EMBEDDINGS=hash` offline; the default downloads Chroma's ONNX MiniLM on first use.
 - `db/init/*.sql` runs only on the first Postgres volume init. `docker compose down -v` resets it; the sample `analytics` data is deterministic and the golden set depends on it.
-- The executor always connects to the target DB as a read-only role. `TARGET_DATABASE_URL` is the default; a row in `target_database_config` (Admin → Database, `app/services/target_db.py`) wins when present. App tables live in `public` and intentionally have no grants — do not add any.
-- Saving a connection in Admin → Database is refused unless the role is verified read-only (`probe()` in `target_db.py`: no superuser/createdb/createrole/bypassrls, no schema CREATE, no table INSERT/UPDATE/DELETE/TRUNCATE). The URL incl. password is stored plaintext in the app DB — documented trade-off.
+- The executor always connects to the target DB as a read-only role. `TARGET_DATABASE_URL` is the default; a per-user row in `user_target_database_config` (Account → Your database, `app/services/target_db.py`) wins when present. App tables live in `public` and intentionally have no grants — do not add any.
+- Saving a per-user connection is refused unless the role is verified read-only (`probe()` in `target_db.py`: no superuser/createdb/createrole/bypassrls, no schema CREATE, no table INSERT/UPDATE/DELETE/TRUNCATE). The URL is encrypted at rest using a key derived from `JWT_SECRET`.
 - Target-DB changes apply per worker: the saved row carries a `revision` token, `get_agent_service()` compares it with the live service's revision and rebuilds on the next request. The `_load_target()` session is closed before `AgentService.create` (same CREATE INDEX CONCURRENTLY deadlock rule as lifespan startup). Replaced services are retired and closed after a grace period.
 - Seed accounts: admin from `SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`; demo analyst/viewer only when `SEED_DEMO_USERS=true` (`analyst123` / `viewer123`).
 - New target tables need `POST /schema/refresh` (admin) or a restart; grant changes take effect on the next request.
@@ -45,7 +45,7 @@ Full stack:
 - `safe_sql.py` is the sqlglot guard (one SELECT/CTE, function/construct denylist, table allow-list, forced LIMIT); the read-only DB role is the second layer. It is covered by `tests/test_safe_sql.py` and the integration suite.
 - `AgentService` is created during lifespan startup; a failed startup is retried lazily on the next request. Tests override `get_agent_service`. Its per-thread `ThreadLock` uses a Postgres advisory lock in production and an in-process `asyncio.Lock` for SQLite/dev, so multiple uvicorn workers are safe on Postgres.
 - Keep agent/checkpointer initialization out of request handling. The Postgres checkpointer's `setup()` runs `CREATE INDEX CONCURRENTLY`, which blocks on an open request transaction; that is why `main.py` initializes the service in `lifespan`. Startup `setup()` and `seed()` are serialized across workers with advisory locks.
-- Schema creation: `AUTO_CREATE_TABLES=true` runs `create_all` on startup (dev); Docker sets it false and Alembic owns the schema. Add an Alembic revision for model changes (`0001` initial, `0002` target_database_config).
+- Schema creation: `AUTO_CREATE_TABLES=true` runs `create_all` on startup (dev); Docker sets it false and Alembic owns the schema. Add an Alembic revision for model changes (`0001` initial, `0002` legacy target config, `0003` per-user target config).
 - Streaming uses `fetch` + hand-parsed SSE, not `EventSource`, so the bearer token can be sent. Login is form-encoded `username`/`password`, not JSON.
 - `frontend/src/lib/api.ts` is the single HTTP/SSE client; keep its types in sync with backend response models.
 
@@ -70,6 +70,6 @@ Full stack:
 - `backend/app/tools/schema_retriever.py` — introspection + RBAC-filtered Chroma retrieval
 - `frontend/src/lib/api.ts` — every HTTP/SSE call and shared types
 - `frontend/src/pages/Account.tsx` — self-service password change
-- `frontend/src/components/admin/DatabaseTab.tsx` — Admin → Database tab (test / save & apply / reset)
+- `frontend/src/components/admin/DatabaseTab.tsx` — Account → Your database (test / save & apply / reset)
 - `docs/architecture.md` — component/sequence/graph diagrams and the security model
 - `docs/demo-script.md` — timed demo script with oracle-mode questions and expected numbers

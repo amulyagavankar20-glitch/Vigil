@@ -2,9 +2,9 @@ import { useState } from "react";
 import type { ApprovalRequest } from "../lib/api";
 
 const LEVEL_STYLE = {
-  low: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300",
-  medium: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
-  high: "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300",
+  low: "bg-moss-100 text-moss-900 dark:bg-moss-900/50 dark:text-moss-100",
+  medium: "bg-saffron-100 text-saffron-700 dark:bg-saffron-700/20 dark:text-saffron-100",
+  high: "bg-clay-100 text-clay-700 dark:bg-clay-700/20 dark:text-orange-200",
 } as const;
 
 interface Props {
@@ -19,7 +19,7 @@ export default function ApprovalCard({ request, busy, onDecide }: Props) {
   const { risk } = request;
 
   return (
-    <div className="space-y-3 rounded-lg border-2 border-amber-300 bg-amber-50 p-4 dark:border-amber-700 dark:bg-amber-950/30">
+    <div className="space-y-3 rounded-2xl border border-[#eed9a3] bg-[#fffaf0] p-4 shadow-sm sm:p-5 dark:border-amber-800 dark:bg-amber-950/25">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">Review before running</h3>
         <span className={`rounded px-2 py-0.5 text-xs font-medium ${LEVEL_STYLE[risk.level]}`}>
@@ -39,7 +39,7 @@ export default function ApprovalCard({ request, busy, onDecide }: Props) {
         spellCheck={false}
         rows={Math.min(12, Math.max(4, sql.split("\n").length + 1))}
         aria-label="SQL to run"
-        className="w-full rounded-md border border-slate-300 bg-white p-3 font-mono text-xs outline-none focus:border-slate-500 dark:border-slate-700 dark:bg-slate-900"
+        className="w-full rounded-xl border border-slate-200 bg-white p-3 font-mono text-xs outline-none focus:border-moss-500 focus:ring-2 focus:ring-moss-100 dark:border-slate-700 dark:bg-slate-950 dark:focus:ring-moss-900"
       />
 
       <ul className="list-disc space-y-0.5 pl-5 text-xs text-slate-700 dark:text-slate-300">
@@ -53,7 +53,7 @@ export default function ApprovalCard({ request, busy, onDecide }: Props) {
         <button
           disabled={busy || edited}
           onClick={() => onDecide("approve")}
-          className="rounded-md bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+          className="rounded-xl bg-moss-700 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-moss-900 disabled:opacity-50 dark:bg-moss-500 dark:text-slate-950"
           title={edited ? "You changed the SQL. Use “Run edited SQL”." : undefined}
         >
           Approve & run
@@ -61,14 +61,14 @@ export default function ApprovalCard({ request, busy, onDecide }: Props) {
         <button
           disabled={busy || !edited || sql.trim().length === 0}
           onClick={() => onDecide("edit", sql)}
-          className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900"
+          className="rounded-xl bg-plum-500 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-plum-700 disabled:opacity-50"
         >
           Run edited SQL
         </button>
         <button
           disabled={busy}
           onClick={() => onDecide("reject")}
-          className="rounded-md border border-slate-300 px-3 py-1.5 text-sm hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
+          className="rounded-xl border border-slate-300 px-3.5 py-2 text-sm font-medium transition hover:border-clay-500 hover:bg-clay-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
         >
           Reject
         </button>

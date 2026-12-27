@@ -134,21 +134,28 @@ export default function Chat() {
   return (
     <div className="space-y-6">
       {turns.length === 0 && (
-        <div className="space-y-3 py-8 text-center">
-          <p className="text-sm text-slate-500">Ask a question about your data in plain English.</p>
+        <div className="relative overflow-hidden rounded-3xl border border-white/80 bg-white/75 px-5 py-8 text-center shadow-sm backdrop-blur sm:px-8 sm:py-10 dark:border-slate-800 dark:bg-slate-900/70">
+          <div className="pointer-events-none absolute -right-10 -top-16 h-48 w-48 rounded-full bg-plum-100/70 blur-3xl dark:bg-plum-500/10" />
+          <div className="relative mx-auto max-w-2xl space-y-4">
+          <span className="mx-auto grid h-11 w-11 place-items-center rounded-2xl bg-moss-100 text-xl text-moss-700 dark:bg-moss-900/60 dark:text-moss-100">↗</span>
+          <div>
+            <p className="text-xl font-semibold tracking-tight sm:text-2xl">Ask your data a better question.</p>
+            <p className="mt-2 text-sm text-slate-500">Explore your database in plain English. Review the SQL before it runs.</p>
+          </div>
           <div className="flex flex-wrap justify-center gap-2">
             {EXAMPLES.map((ex) => (
-              <button key={ex} onClick={() => void ask(ex)} className="rounded-full border border-slate-300 px-3 py-1 text-xs hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
+              <button key={ex} onClick={() => void ask(ex)} className="rounded-full border border-slate-200 bg-white/70 px-3.5 py-2 text-xs text-slate-700 transition hover:-translate-y-px hover:border-moss-500 hover:bg-moss-50 dark:border-slate-700 dark:bg-slate-950/40 dark:text-slate-300 dark:hover:bg-slate-800">
                 {ex}
               </button>
             ))}
+          </div>
           </div>
         </div>
       )}
 
       {turns.map((t) => (
         <section key={t.id} className="space-y-3">
-          <div className="ml-auto w-fit max-w-[85%] rounded-lg bg-slate-900 px-3 py-2 text-sm text-white dark:bg-slate-100 dark:text-slate-900">
+          <div className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-moss-700 px-4 py-2.5 text-sm text-white shadow-sm dark:bg-moss-500 dark:text-slate-950">
             {t.question}
           </div>
 
@@ -164,7 +171,7 @@ export default function Chat() {
           )}
 
           {t.phase === "done" && t.result && (
-            <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+            <div className="space-y-4 rounded-2xl border border-white/80 bg-white/85 p-4 shadow-sm backdrop-blur sm:p-5 dark:border-slate-800 dark:bg-slate-900/80">
               {t.result.error && (
                 <p role="alert" className={`text-sm ${t.result.status === "rejected" ? "text-slate-600 dark:text-slate-400" : "text-red-600 dark:text-red-400"}`}>
                   {t.result.error}
@@ -181,7 +188,7 @@ export default function Chat() {
                   <summary className="cursor-pointer text-xs font-medium text-slate-500">
                     SQL{t.result.attempts > 0 ? ` · auto-repaired ×${t.result.attempts}` : ""}
                   </summary>
-                  <pre className="mt-1 overflow-x-auto rounded-md bg-slate-100 p-3 text-xs dark:bg-slate-800">{t.result.sql}</pre>
+                  <pre className="mt-2 overflow-x-auto rounded-xl border border-[#e7dfcf] bg-[#f7f2e8] p-3 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">{t.result.sql}</pre>
                 </details>
               )}
               {t.result.status === "ok" && t.result.chart && (
@@ -195,14 +202,14 @@ export default function Chat() {
         </section>
       ))}
 
-      <form onSubmit={onSubmit} className="sticky bottom-4 flex gap-2 rounded-lg bg-slate-50/90 py-2 backdrop-blur dark:bg-slate-950/90">
+      <form onSubmit={onSubmit} className="sticky bottom-4 z-20 flex gap-2 rounded-2xl border border-white/80 bg-white/85 p-2 shadow-[0_14px_42px_rgba(20,45,53,.12)] backdrop-blur-xl dark:border-slate-800 dark:bg-slate-950/85">
         <input
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
           placeholder="Ask a question about your data…"
           aria-label="Your question"
           maxLength={1000}
-          className={`${inputCls} flex-1`}
+          className={`${inputCls} min-w-0 flex-1 border-transparent bg-transparent shadow-none focus:border-moss-500/40 focus:bg-white dark:focus:bg-slate-900`}
         />
         <button disabled={starting || question.trim().length < 3} className={btnPrimary}>
           {starting ? "Running…" : "Ask"}
