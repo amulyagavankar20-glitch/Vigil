@@ -17,7 +17,9 @@ SETUP_LOCK_NAME = "vigil:checkpointer-setup"
 
 def _psycopg_url(url: str) -> str:
     # SQLAlchemy URL (postgresql+asyncpg://...) -> libpq URL for psycopg
-    return url.replace("postgresql+asyncpg://", "postgresql://").replace("postgresql+psycopg://", "postgresql://")
+    url = url.replace("postgresql+asyncpg://", "postgresql://").replace("postgresql+psycopg://", "postgresql://")
+    # asyncpg spells the TLS option `ssl=`; libpq only understands `sslmode=`.
+    return url.replace("?ssl=", "?sslmode=").replace("&ssl=", "&sslmode=")
 
 
 @asynccontextmanager

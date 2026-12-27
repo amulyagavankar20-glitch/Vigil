@@ -336,6 +336,8 @@ when the service requires TLS. A blank password reuses the account's saved passw
 first save it can reuse the deployment default only when the form matches that exact default
 connection.
 
+For a free hosted setup, see [docs/deploy-free.md](docs/deploy-free.md).
+
 ## Development and local demo
 
 The regular Compose file is for local development. It runs PostgreSQL, the backend, and the Vite
