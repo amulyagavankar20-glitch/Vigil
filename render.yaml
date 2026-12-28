@@ -4,6 +4,7 @@ services:
     name: vigil-api
     runtime: docker
     plan: free
+    region: singapore
     branch: main
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
