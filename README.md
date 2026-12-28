@@ -1,5 +1,7 @@
 # Vigil Agent
 
+**Live app:** https://vigil-ui-6qku.onrender.com (sign-in required; the free server can take about a minute to wake).
+
 Vigil is a self-hostable, review-first natural-language interface for PostgreSQL. A user asks a
 question, the agent drafts one SQL query using only the schema allowed for that user's role, and a
 deterministic validator checks the query before it can reach a read-only executor. By default, the

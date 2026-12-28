@@ -14,7 +14,7 @@ export default function Layout() {
       <header className="sticky top-0 z-30 -mx-4 mb-2 flex flex-wrap items-center justify-between gap-3 border-b border-white/70 bg-white/75 px-4 py-3 backdrop-blur-xl dark:border-slate-800/70 dark:bg-slate-950/75 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8">
         <div className="flex items-center gap-4">
           <span className="flex items-center gap-2 text-lg font-bold tracking-tight">
-            <span className="grid h-8 w-8 place-items-center rounded-xl bg-moss-700 text-sm text-white shadow-sm dark:bg-moss-500 dark:text-slate-950">S</span>
+            <span className="grid h-8 w-8 place-items-center rounded-xl bg-moss-700 text-sm text-white shadow-sm dark:bg-moss-500 dark:text-slate-950">V</span>
             Vigil
           </span>
           <nav className="flex gap-1" aria-label="Main">

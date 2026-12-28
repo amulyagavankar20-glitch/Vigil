@@ -34,7 +34,7 @@ export default function Login() {
           <div className="absolute -right-20 -top-14 h-72 w-72 rounded-full bg-moss-500/45 blur-2xl" />
           <div className="absolute -bottom-24 -left-20 h-80 w-80 rounded-full bg-plum-500/35 blur-3xl" />
           <div className="relative flex items-center gap-3 text-lg font-bold">
-            <span className="grid h-9 w-9 place-items-center rounded-xl bg-white/15">S</span> Vigil
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-white/15">V</span> Vigil
           </div>
           <div className="relative max-w-md">
             <p className="mb-4 text-xs font-bold tracking-[.2em] text-[#e6c77b]">ASK · REVIEW · UNDERSTAND</p>
@@ -45,7 +45,7 @@ export default function Login() {
         </aside>
         <form onSubmit={onSubmit} className="mx-auto flex w-full max-w-md flex-col justify-center space-y-5 p-7 sm:p-10 lg:max-w-none">
           <div>
-            <span className="mb-4 grid h-10 w-10 place-items-center rounded-2xl bg-moss-100 text-lg text-moss-700 dark:bg-moss-900/60 dark:text-moss-100 lg:hidden">S</span>
+            <span className="mb-4 grid h-10 w-10 place-items-center rounded-2xl bg-moss-100 text-lg text-moss-700 dark:bg-moss-900/60 dark:text-moss-100 lg:hidden">V</span>
             <h2 className="text-2xl font-semibold tracking-tight">Welcome back</h2>
             <p className="mt-1 text-sm text-slate-500">Sign in to continue to your data workspace.</p>
           </div>
